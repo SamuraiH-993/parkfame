@@ -1,0 +1,281 @@
+import { Router } from 'express';
+import { randomUUID } from 'crypto';
+import { z } from 'zod';
+import { createAuthUser, deleteAuthUser, updateAuthUser } from '../supabase';
+import { json, pool, row, rows, update } from '../db';
+import { applyFixedRates, defaultRates } from '../billing';
+import { cached } from '../lib/cache';
+import { canAccessLot, forgetUser, isSuperAdmin, lotScope, requireAdmin, requireSuperAdmin } from '../middleware';
+import { activityDto, asyncH, HttpError, logAdmin, serialize } from '../lib/util';
+
+const r = Router();
+
+const sizeRate = z.object({ label: z.string().min(1).max(40), ratePerBlock: z.number().min(0) });
+const ratesSchema = z.object({
+  currency: z.literal('UGX').default('UGX'),
+  blockHours: z.number().int().min(1).max(168),
+  graceMinutes: z.number().int().min(0).max(240),
+  overstayHours: z.number().min(0).max(72).default(6),
+  bikeLongStayDays: z.number().int().min(0).max(365).default(7),
+  bikeLongStayBlockHours: z.number().int().min(1).max(168).default(24),
+  sizes: z.object({ motorcycle: sizeRate, small: sizeRate }),
+});
+const lotSchema = z.object({
+  name: z.string().min(2).max(80),
+  address: z.string().max(160).default(''),
+  capacity: z.number().int().min(1).max(100000),
+  active: z.boolean().default(true),
+  rates: ratesSchema,
+});
+
+/** Lots always go out with the fixed tariff applied, even if older rates are still stored. */
+const lotDto = (l: any) => serialize({
+  id: l.id, name: l.name, address: l.address, capacity: l.capacity, active: l.active,
+  rates: l.rates ? applyFixedRates(l.rates) : l.rates, dayStart: l.day_start, createdAt: l.created_at, updatedAt: l.updated_at,
+});
+
+const userDto = (u: any) => serialize({
+  uid: u.uid, name: u.name, email: u.email, role: u.role, lotId: u.lot_id ?? null, active: u.active, createdAt: u.created_at,
+  ...(u.role === 'admin' ? { lotIds: u.lot_ids ?? null } : {}),
+});
+
+// ---- lots -----------------------------------------------------------------
+r.get('/lots', asyncH(async (req, res) => {
+  const u = req.user!;
+  if (u.role === 'attendant') {
+    if (!u.lotId) return res.json([]);
+    const l = await row('select * from lots where id = $1', [u.lotId]);
+    return res.json(l ? [lotDto(l)] : []);
+  }
+  const scope = lotScope(u);
+  const list = scope
+    ? await rows('select * from lots where id = any($1::text[]) order by created_at', [scope])
+    : await rows('select * from lots order by created_at');
+  res.json(list.map(lotDto));
+}));
+
+r.post('/lots', requireSuperAdmin, asyncH(async (req, res) => {
+  const parsed = lotSchema.parse({ rates: defaultRates(), ...req.body });
+  const body = { ...parsed, rates: applyFixedRates(parsed.rates) };
+  const id = randomUUID();
+  await pool.query(
+    'insert into lots (id, name, address, capacity, active, rates) values ($1,$2,$3,$4,$5,$6::jsonb)',
+    [id, body.name, body.address, body.capacity, body.active, json(body.rates)],
+  );
+  res.status(201).json({ id, ...body });
+}));
+
+r.put('/lots/:id', requireAdmin, asyncH(async (req, res) => {
+  if (!canAccessLot(req.user!, req.params.id)) throw new HttpError(403, 'You do not manage that parking lot');
+  const parsed = lotSchema.parse(req.body);
+  const body = { ...parsed, rates: applyFixedRates(parsed.rates) };
+  if (!(await row('select 1 from lots where id = $1', [req.params.id]))) throw new HttpError(404, 'Lot not found');
+  await update('lots', 'id', req.params.id, {
+    name: body.name, address: body.address, capacity: body.capacity, active: body.active, rates: json(body.rates), updated_at: new Date(),
+  });
+  res.json({ id: req.params.id, ...body });
+}));
+
+r.delete('/lots/:id', requireSuperAdmin, asyncH(async (req, res) => {
+  const id = req.params.id;
+  const lot = await row('select * from lots where id = $1', [id]);
+  if (!lot) throw new HttpError(404, 'Lot not found');
+  const parked = await row(`select count(*)::int as n from sessions where lot_id = $1 and status = 'parked'`, [id]);
+  if (parked.n > 0) throw new HttpError(409, `${parked.n} vehicle(s) are still parked in this lot. Check them out first.`);
+  const staff = await row(`select count(*)::int as n from users where lot_id = $1 and role = 'attendant'`, [id]);
+  if (staff.n > 0) throw new HttpError(409, 'This lot still has attendants. Move or delete them first.');
+  // take the lot away from any lot admin who managed it
+  await pool.query(`update users set lot_ids = array_remove(lot_ids, $1) where role = 'admin' and $1 = any(lot_ids)`, [id]);
+  await pool.query('delete from lots where id = $1', [id]);
+  await logAdmin(req.user!, `deleted parking lot ${lot.name} (past records are kept)`);
+  res.json({ ok: true });
+}));
+
+// ---- users (admins & attendants) ------------------------------------------
+// Main admin (no lotIds): sees and manages everyone. Lot admin (lotIds set): only attendants of their own lots.
+r.get('/users', requireAdmin, asyncH(async (req, res) => {
+  const scope = lotScope(req.user!);
+  const list = scope
+    ? await rows(`select * from users where role = 'attendant' and lot_id = any($1::text[])`, [scope])
+    : await rows('select * from users');
+  res.json(list.map(userDto));
+}));
+
+r.post('/users', requireAdmin, asyncH(async (req, res) => {
+  const b = z.object({
+    name: z.string().min(2), email: z.string().email(), password: z.string().min(8),
+    lotId: z.string().nullable().optional(), role: z.enum(['attendant', 'admin']).default('attendant'),
+    // admins only: omit/null = main admin (all lots); array = lot admin limited to these lots
+    lotIds: z.array(z.string()).min(1).nullable().optional(),
+  }).parse(req.body);
+  const me = req.user!;
+
+  if (b.role === 'admin' && !isSuperAdmin(me)) throw new HttpError(403, 'Only a main administrator can create admins');
+  if (b.role === 'attendant') {
+    if (!b.lotId) throw new HttpError(400, 'Choose a parking lot for the attendant');
+    if (!canAccessLot(me, b.lotId)) throw new HttpError(403, 'You do not manage that parking lot');
+    if (!(await row('select 1 from lots where id = $1', [b.lotId]))) throw new HttpError(400, 'Parking lot not found');
+  }
+  if (b.role === 'admin' && b.lotIds) {
+    const found = await rows('select id from lots where id = any($1::text[])', [b.lotIds]);
+    if (found.length !== new Set(b.lotIds).size) throw new HttpError(400, 'One of the selected parking lots was not found');
+  }
+
+  const newUid = await createAuthUser(b.email, b.password, b.name);
+  try {
+    await pool.query(
+      `insert into users (uid, name, email, role, lot_id, lot_ids, active) values ($1,$2,$3,$4,$5,$6,true)`,
+      [newUid, b.name, b.email, b.role, b.lotId ?? null, b.role === 'admin' ? (b.lotIds ?? null) : null],
+    );
+  } catch (e) {
+    await deleteAuthUser(newUid).catch(() => {}); // do not leave a sign-in account with no profile behind
+    throw e;
+  }
+  const created = await row('select * from users where uid = $1', [newUid]);
+  res.status(201).json(userDto(created));
+}));
+
+r.patch('/users/:uid', requireAdmin, asyncH(async (req, res) => {
+  const b = z.object({
+    active: z.boolean().optional(), lotId: z.string().nullable().optional(), name: z.string().min(2).optional(),
+    lotIds: z.array(z.string()).min(1).nullable().optional(),
+    password: z.string().min(8).optional(), // reset password
+  }).parse(req.body);
+  const me = req.user!;
+  const t = await row('select * from users where uid = $1', [req.params.uid]);
+  if (!t) throw new HttpError(404, 'User not found');
+
+  if (t.role === 'admin') {
+    if (!isSuperAdmin(me)) throw new HttpError(403, 'Only a main administrator can change admins');
+    if (req.params.uid === me.uid && (b.active === false || b.lotIds !== undefined)) throw new HttpError(400, 'You cannot change your own access');
+  } else {
+    if (!canAccessLot(me, t.lot_id)) throw new HttpError(403, 'You do not manage that parking lot');
+    if (b.lotId !== undefined && !canAccessLot(me, b.lotId)) throw new HttpError(403, 'You do not manage that parking lot');
+    if (b.lotIds !== undefined) throw new HttpError(400, 'lotIds applies to admins only');
+  }
+  const wanted = [...(b.lotId ? [b.lotId] : []), ...(b.lotIds ?? [])];
+  if (wanted.length) {
+    const found = await rows('select id from lots where id = any($1::text[])', [wanted]);
+    if (found.length !== new Set(wanted).size) throw new HttpError(400, 'Parking lot not found');
+  }
+
+  const authUpdate: { disabled?: boolean; password?: string; name?: string } = {};
+  if (b.active !== undefined) authUpdate.disabled = !b.active;
+  if (b.password) authUpdate.password = b.password;
+  if (b.name) authUpdate.name = b.name;
+  if (Object.keys(authUpdate).length) await updateAuthUser(req.params.uid, authUpdate);
+
+  const fields: Record<string, unknown> = {}; // keys are column names
+  if (b.active !== undefined) fields.active = b.active;
+  if (b.lotId !== undefined) fields.lot_id = b.lotId;
+  if (b.name !== undefined) fields.name = b.name;
+  if (b.lotIds !== undefined) fields.lot_ids = b.lotIds;
+  await update('users', 'uid', req.params.uid, fields);
+  forgetUser(req.params.uid); // a disabled or moved account takes effect straight away
+  res.json({ ok: true });
+}));
+
+// Main admin only: remove an account completely
+r.delete('/users/:uid', requireSuperAdmin, asyncH(async (req, res) => {
+  if (req.params.uid === req.user!.uid) throw new HttpError(400, 'You cannot delete your own account');
+  const u = await row('select * from users where uid = $1', [req.params.uid]);
+  if (!u) throw new HttpError(404, 'User not found');
+  await deleteAuthUser(req.params.uid);
+  await pool.query('delete from users where uid = $1', [req.params.uid]);
+  forgetUser(req.params.uid);
+  await logAdmin(req.user!, `deleted the ${u.role} account of ${u.name}`);
+  res.json({ ok: true });
+}));
+
+// ---- stats ----------------------------------------------------------------
+r.get('/stats', requireAdmin, asyncH(async (req, res) => {
+  const off = Number(process.env.TZ_OFFSET_HOURS ?? 3) * 3600_000;
+  const DAY = 86400_000;
+  const dayStart = Math.floor((Date.now() + off) / DAY) * DAY - off;
+  const weekStart = dayStart - 6 * DAY;
+  const lotId = req.query.lotId as string | undefined;
+  const scope = lotScope(req.user!);
+  if (lotId && !canAccessLot(req.user!, lotId)) throw new HttpError(403, 'You do not manage that parking lot');
+  const inScope = (id: string) => !scope || scope.includes(id);
+  const keep = (d: { lot_id: string }) => (!lotId || d.lot_id === lotId) && inScope(d.lot_id);
+
+  const out = await cached(`stats|${scope ? scope.join(',') : '*'}|${lotId ?? ''}`, 30 * 60_000, async () => {
+    const [lotsAll, parkedAll, exitedAll, entriesAll, paymentsAll] = await Promise.all([
+      rows('select id, name, capacity, day_start from lots'),
+      rows(`select lot_id from sessions where status = 'parked'`),
+      rows(`select lot_id, entry_at, day_start, exit_at, amount, paid_amount, checked_out_by from sessions where exit_at >= $1`, [new Date(weekStart)]),
+      rows('select lot_id, plate_source from sessions where entry_at >= $1', [new Date(dayStart)]),
+      rows('select * from payments where at >= $1', [new Date(weekStart)]),
+    ]);
+    const parked = parkedAll.filter(keep);
+    const lotDocs = lotsAll.filter((l) => inScope(l.id));
+    const exited = exitedAll.filter(keep);
+    const entries = entriesAll.filter(keep);
+
+    // Money = cash actually received (the `payments` records made at check-in or later). It counts in the 18-hour DAY the
+    // vehicle was logged in (a day starts when a vehicle is logged in; see lib/days.ts), not on the day it was received.
+    // Older records from before payment moved to check-in (no paid_amount) count in full in their vehicle's day.
+    type Cash = { lotId: string; day: number; amount: number; uid: string; name: string };
+    const cash: Cash[] = [];
+    for (const x of paymentsAll.filter(keep)) {
+      cash.push({ lotId: x.lot_id, day: ((x.day_start ?? x.entry_at ?? x.at) as Date).getTime(), amount: x.amount ?? 0, uid: x.by_user?.uid ?? 'unknown', name: x.by_user?.name ?? 'Unknown' });
+    }
+    for (const x of exited) {
+      if (x.paid_amount === null && (x.amount ?? 0) > 0) {
+        cash.push({ lotId: x.lot_id, day: ((x.day_start ?? x.entry_at) as Date).getTime(), amount: x.amount, uid: x.checked_out_by?.uid ?? 'unknown', name: x.checked_out_by?.name ?? 'Unknown' });
+      }
+    }
+
+    // chart: one bar per calendar date, adding up the days that STARTED on that date
+    const series = Array.from({ length: 7 }, (_, i) => {
+      const start = weekStart + i * DAY;
+      const inDay = cash.filter((c) => c.day >= start && c.day < start + DAY);
+      return { date: new Date(start + off).toISOString().slice(0, 10), revenue: inDay.reduce((s, c) => s + c.amount, 0), count: inDay.length };
+    });
+    const checkOutsToday = exited.filter((d) => (d.exit_at as Date).getTime() >= dayStart).length;
+
+    // "Today" = the latest 18-hour day of each lot (it stays until the next vehicle starts a new day)
+    const latest = new Map<string, number>();
+    for (const l of lotDocs) if (l.day_start) latest.set(l.id, (l.day_start as Date).getTime());
+    for (const c of cash) if (c.day > (latest.get(c.lotId) ?? 0)) latest.set(c.lotId, c.day);
+    const current = cash.filter((c) => c.day === latest.get(c.lotId));
+    const revenueToday = current.reduce((s, c) => s + c.amount, 0);
+
+    // Cash received per attendant for the current day (for reconciliation)
+    const byMap = new Map<string, { name: string; cars: number; revenue: number }>();
+    for (const c of current) {
+      const row = byMap.get(c.uid) ?? { name: c.name, cars: 0, revenue: 0 };
+      row.cars += 1; row.revenue += c.amount; byMap.set(c.uid, row);
+    }
+    const byAttendant = [...byMap.values()].sort((a, b) => b.revenue - a.revenue);
+
+    return {
+      parkedNow: parked.length,
+      checkInsToday: entries.length,
+      checkOutsToday,
+      manualEntriesToday: entries.filter((d) => d.plate_source === 'manual').length,
+      byAttendant,
+      revenueToday,
+      revenue7d: series.reduce((s, d) => s + d.revenue, 0),
+      series,
+      occupancy: lotDocs.map((l) => ({
+        lotId: l.id, name: l.name, capacity: l.capacity,
+        parked: parkedAll.filter((d) => d.lot_id === l.id).length,
+      })),
+    };
+  });
+  res.json(out);
+}));
+
+// ---- activity feed --------------------------------------------------------
+r.get('/activity', requireAdmin, asyncH(async (req, res) => {
+  const limit = Math.min(Number(req.query.limit ?? 50), 200);
+  const scope = lotScope(req.user!);
+  // Lot admins only see their own lots' events.
+  const list = scope
+    ? await rows('select * from activity where lot_id = any($1::text[]) order by at desc limit $2', [scope, limit])
+    : await rows('select * from activity order by at desc limit $1', [limit]);
+  res.json(list.map(activityDto));
+}));
+
+export default r;

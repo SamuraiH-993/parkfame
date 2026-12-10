@@ -1,0 +1,49 @@
+# Render Blueprint - Render reads this from your GitHub repo and creates both services.
+services:
+  - type: web
+    name: parkfame-api
+    runtime: node
+    rootDir: ParkFame/parkfame/backend
+    plan: free            # use "starter" for production (free sleeps after 15 min idle)
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: DATABASE_URL            # Supabase -> Connect -> Transaction pooler (port 6543)
+        sync: false
+      - key: SUPABASE_URL            # https://xxxx.supabase.co
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY   # SECRET. Server only.
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: TZ_OFFSET_HOURS
+        value: "3"
+      - key: BOOTSTRAP_ADMIN_EMAIL
+        sync: false
+      - key: BOOTSTRAP_ADMIN_PASSWORD
+        sync: false
+
+  - type: web
+    name: parkfame-admin
+    runtime: static
+    rootDir: ParkFame/parkfame/admin
+    buildCommand: npm install --include=dev && npm run build
+    staticPublishPath: dist
+    autoDeploy: true
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: VITE_API_URL
+        sync: false
+      - key: VITE_SUPABASE_URL
+        sync: false
+      - key: VITE_SUPABASE_ANON_KEY
+        sync: false
