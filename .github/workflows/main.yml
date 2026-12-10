@@ -1,0 +1,63 @@
+name: Build ParkFame Android APK
+on:
+  workflow_dispatch: {}
+  push:
+    paths: ['ParkFame/parkfame/mobile/**', '.github/workflows/main.yml']
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable, cache: true }
+
+      - name: Create Flutter project around our source
+        run: |
+          flutter create --org com.parkfame --project-name parkfame --platforms=android app
+          rm -rf app/lib && cp -r ParkFame/parkfame/mobile/lib app/lib
+          cd app
+          flutter pub add supabase_flutter http image_picker google_mlkit_text_recognition provider intl path_provider
+          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 23/; s/minSdkVersion flutter.minSdkVersion/minSdkVersion 23/' android/app/build.gradle*
+          sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.CAMERA"/>\n    <application|' android/app/src/main/AndroidManifest.xml
+          cat > android/app/proguard-rules.pro <<'EOF'
+          -dontwarn com.google.mlkit.vision.text.chinese.**
+          -dontwarn com.google.mlkit.vision.text.devanagari.**
+          -dontwarn com.google.mlkit.vision.text.japanese.**
+          -dontwarn com.google.mlkit.vision.text.korean.**
+          EOF
+          sed -i '/signingConfigs.getByName("debug")/a\            isMinifyEnabled = false\n            isShrinkResources = false\n            proguardFiles("proguard-rules.pro")' android/app/build.gradle.kts
+          grep -n -B2 -A4 "isMinifyEnabled" android/app/build.gradle.kts
+          cat >> android/build.gradle.kts <<'EOF'
+
+          subprojects {
+              tasks.configureEach {
+                  if (name.startsWith("lintVital") || name.startsWith("lintAnalyze")) {
+                      enabled = false
+                  }
+              }
+          }
+          EOF
+
+      - name: Apply the ParkFame "P" app icon
+        working-directory: app
+        run: |
+          cp -r lib/assets ./assets
+          cp lib/flutter_launcher_icons.yaml ./flutter_launcher_icons.yaml
+          flutter pub add --dev flutter_launcher_icons
+          dart run flutter_launcher_icons
+
+      - name: Build release APK
+        working-directory: app
+        run: >
+          flutter build apk --release --no-shrink
+          --dart-define=API_URL=${{ secrets.API_URL }}
+          --dart-define=SB_URL=${{ secrets.SB_URL }}
+          --dart-define=SB_ANON_KEY=${{ secrets.SB_ANON_KEY }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parkfame-apk
+          path: app/build/app/outputs/flutter-apk/app-release.apk
