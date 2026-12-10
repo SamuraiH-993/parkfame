@@ -4,6 +4,9 @@ on:
   push:
     paths: ['ParkFame/parkfame/mobile/**', '.github/workflows/main.yml']
 
+env:
+  MOBILE_SRC: ParkFame/parkfame/mobile/lib
+
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -14,14 +17,22 @@ jobs:
       - uses: subosito/flutter-action@v2
         with: { channel: stable, cache: true }
 
+      - name: Check icon files exist in the repo
+        run: |
+          for f in "$MOBILE_SRC/assets/icon.png" "$MOBILE_SRC/assets/icon_foreground.png" "$MOBILE_SRC/flutter_launcher_icons.yaml"; do
+            if [ ! -f "$f" ]; then echo "::error::Missing $f"; exit 1; fi
+          done
+          echo "Icon files found."
+
       - name: Create Flutter project around our source
         run: |
           flutter create --org com.parkfame --project-name parkfame --platforms=android app
-          rm -rf app/lib && cp -r ParkFame/parkfame/mobile/lib app/lib
+          rm -rf app/lib && cp -r "$MOBILE_SRC" app/lib
           cd app
           flutter pub add supabase_flutter http image_picker google_mlkit_text_recognition provider intl path_provider
           sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 23/; s/minSdkVersion flutter.minSdkVersion/minSdkVersion 23/' android/app/build.gradle*
           sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.CAMERA"/>\n    <application|' android/app/src/main/AndroidManifest.xml
+          sed -i 's|android:label="[^"]*"|android:label="ParkFame"|' android/app/src/main/AndroidManifest.xml
           cat > android/app/proguard-rules.pro <<'EOF'
           -dontwarn com.google.mlkit.vision.text.chinese.**
           -dontwarn com.google.mlkit.vision.text.devanagari.**
@@ -44,10 +55,17 @@ jobs:
       - name: Apply the ParkFame "P" app icon
         working-directory: app
         run: |
-          cp -r lib/assets ./assets
+          # flutter_launcher_icons.yaml expects the images in assets/icon/
+          mkdir -p assets/icon
+          cp lib/assets/icon.png            assets/icon/icon.png
+          cp lib/assets/icon_foreground.png assets/icon/icon_foreground.png
           cp lib/flutter_launcher_icons.yaml ./flutter_launcher_icons.yaml
-          flutter pub add --dev flutter_launcher_icons
-          dart run flutter_launcher_icons
+          echo "--- icon config ---"; cat flutter_launcher_icons.yaml; echo
+          flutter pub add dev:flutter_launcher_icons
+          dart run flutter_launcher_icons -f flutter_launcher_icons.yaml
+          echo "--- generated icons ---"
+          ls -R android/app/src/main/res | grep -E "mipmap|ic_launcher"
+          test -f android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png || { echo "::error::Launcher icon was not generated"; exit 1; }
 
       - name: Build release APK
         working-directory: app
