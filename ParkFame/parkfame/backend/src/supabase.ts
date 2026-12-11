@@ -9,8 +9,13 @@ const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 if (!url) throw new Error('SUPABASE_URL env var is missing');
 if (!serviceKey) throw new Error('SUPABASE_SERVICE_ROLE_KEY env var is missing');
 
-/** Admin client. The service-role key must stay on the server only. */
-export const sb = createClient(url, serviceKey, { auth: { autoRefreshToken: false, persistSession: false } });
+// This server only uses Supabase Auth, never Realtime. On Node 20 the Realtime part refuses to start without a WebSocket,
+// so we hand it an empty placeholder (it is never used). This keeps the server working on any Node version.
+class NoRealtime {}
+export const sb = createClient(url, serviceKey, {
+  auth: { autoRefreshToken: false, persistSession: false },
+  realtime: { transport: NoRealtime as any },
+});
 
 /**
  * Checks a phone's / admin panel's access token with Supabase and returns the user id.
