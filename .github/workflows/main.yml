@@ -27,7 +27,7 @@ jobs:
           for v in API_URL SB_URL SB_ANON_KEY; do
             if [ -z "${!v}" ]; then echo "::error::GitHub secret $v is missing (Settings > Secrets and variables > Actions)"; exit 1; fi
           done
-          for f in "$MOBILE_SRC/assets/icon.png" "$MOBILE_SRC/assets/icon_foreground.png" "$MOBILE_SRC/flutter_launcher_icons.yaml" "$MOBILE_SRC/main.dart"; do
+          for f in "$MOBILE_SRC/assets/icon.png" "$MOBILE_SRC/assets/icon_foreground.png" "$MOBILE_SRC/main.dart"; do
             if [ ! -f "$f" ]; then echo "::error::Missing $f"; exit 1; fi
           done
           echo "Secrets and files found."
@@ -36,6 +36,7 @@ jobs:
         run: |
           flutter create --org com.parkfame --project-name parkfame --platforms=android app
           rm -rf app/lib && cp -r "$MOBILE_SRC" app/lib
+          rm -rf app/test
           cd app
           flutter pub add supabase_flutter http image_picker google_mlkit_text_recognition provider intl path_provider
           sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 23/; s/minSdkVersion flutter.minSdkVersion/minSdkVersion 23/' android/app/build.gradle*
@@ -65,12 +66,21 @@ jobs:
       - name: Apply the ParkFame "P" app icon
         working-directory: app
         run: |
-          # flutter_launcher_icons.yaml expects the images in assets/icon/
+          # The images live in mobile/lib/assets/ in the repo. They are copied to assets/icon/ and the
+          # icon settings file is written right here, so the paths can never get out of step.
           mkdir -p assets/icon
           cp lib/assets/icon.png            assets/icon/icon.png
           cp lib/assets/icon_foreground.png assets/icon/icon_foreground.png
-          cp lib/flutter_launcher_icons.yaml ./flutter_launcher_icons.yaml
+          cat > flutter_launcher_icons.yaml <<'EOF'
+          flutter_launcher_icons:
+            android: true
+            ios: false
+            image_path: "assets/icon/icon.png"
+            adaptive_icon_background: "#00D1A0"
+            adaptive_icon_foreground: "assets/icon/icon_foreground.png"
+          EOF
           echo "--- icon config ---"; cat flutter_launcher_icons.yaml; echo
+          test -f assets/icon/icon.png && test -f assets/icon/icon_foreground.png || { echo "::error::Icon images were not copied"; exit 1; }
           flutter pub add dev:flutter_launcher_icons
           dart run flutter_launcher_icons -f flutter_launcher_icons.yaml
           echo "--- generated icons ---"
