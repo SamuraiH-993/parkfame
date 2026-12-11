@@ -10,6 +10,7 @@ env:
 jobs:
   apk:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -17,12 +18,19 @@ jobs:
       - uses: subosito/flutter-action@v2
         with: { channel: stable, cache: true }
 
-      - name: Check icon files exist in the repo
+      - name: Check secrets and icon files exist
+        env:
+          API_URL: ${{ secrets.API_URL }}
+          SB_URL: ${{ secrets.SB_URL }}
+          SB_ANON_KEY: ${{ secrets.SB_ANON_KEY }}
         run: |
-          for f in "$MOBILE_SRC/assets/icon.png" "$MOBILE_SRC/assets/icon_foreground.png" "$MOBILE_SRC/flutter_launcher_icons.yaml"; do
+          for v in API_URL SB_URL SB_ANON_KEY; do
+            if [ -z "${!v}" ]; then echo "::error::GitHub secret $v is missing (Settings > Secrets and variables > Actions)"; exit 1; fi
+          done
+          for f in "$MOBILE_SRC/assets/icon.png" "$MOBILE_SRC/assets/icon_foreground.png" "$MOBILE_SRC/flutter_launcher_icons.yaml" "$MOBILE_SRC/main.dart"; do
             if [ ! -f "$f" ]; then echo "::error::Missing $f"; exit 1; fi
           done
-          echo "Icon files found."
+          echo "Secrets and files found."
 
       - name: Create Flutter project around our source
         run: |
@@ -31,8 +39,7 @@ jobs:
           cd app
           flutter pub add supabase_flutter http image_picker google_mlkit_text_recognition provider intl path_provider
           sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 23/; s/minSdkVersion flutter.minSdkVersion/minSdkVersion 23/' android/app/build.gradle*
-          sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.CAMERA"/>\n    <application|' android/app/src/main/AndroidManifest.xml
-          sed -i 's|android:label="[^"]*"|android:label="ParkFame"|' android/app/src/main/AndroidManifest.xml
+          sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' android/app/src/main/AndroidManifest.xml
           cat > android/app/proguard-rules.pro <<'EOF'
           -dontwarn com.google.mlkit.vision.text.chinese.**
           -dontwarn com.google.mlkit.vision.text.devanagari.**
@@ -40,7 +47,6 @@ jobs:
           -dontwarn com.google.mlkit.vision.text.korean.**
           EOF
           sed -i '/signingConfigs.getByName("debug")/a\            isMinifyEnabled = false\n            isShrinkResources = false\n            proguardFiles("proguard-rules.pro")' android/app/build.gradle.kts
-          grep -n -B2 -A4 "isMinifyEnabled" android/app/build.gradle.kts
           cat >> android/build.gradle.kts <<'EOF'
 
           subprojects {
@@ -51,6 +57,10 @@ jobs:
               }
           }
           EOF
+          echo "--- checks ---"
+          grep -q "minSdk = 23\|minSdkVersion 23" android/app/build.gradle* || { echo "::error::minSdk 23 was not applied"; exit 1; }
+          grep -q "android.permission.INTERNET" android/app/src/main/AndroidManifest.xml || { echo "::error::INTERNET permission was not added"; exit 1; }
+          grep -n -B2 -A4 "isMinifyEnabled" android/app/build.gradle.kts || { echo "::error::Release build settings were not applied"; exit 1; }
 
       - name: Apply the ParkFame "P" app icon
         working-directory: app
@@ -67,6 +77,10 @@ jobs:
           ls -R android/app/src/main/res | grep -E "mipmap|ic_launcher"
           test -f android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png || { echo "::error::Launcher icon was not generated"; exit 1; }
 
+      - name: Check the Dart code
+        working-directory: app
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
       - name: Build release APK
         working-directory: app
         run: >
@@ -79,3 +93,4 @@ jobs:
         with:
           name: parkfame-apk
           path: app/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
