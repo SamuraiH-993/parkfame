@@ -40,23 +40,23 @@ int _ceilDiv(int a, int b) => a <= 0 ? 0 : (a + b - 1) ~/ b;
 /// Monthly cars pay 2,000 for every started night. After 30 days the blocks become 24 hours.
 Quote stayQuote(DateTime entry, DateTime end, String size, Rates rates, {String parkingType = 'standard', bool monthly = false}) {
   final stop = end.isBefore(entry.add(const Duration(minutes: 1))) ? entry.add(const Duration(minutes: 1)) : end;
-  final minutes = _ceilDiv(stop.difference(entry).inSeconds, 60);
+  final int minutes = _ceilDiv(stop.difference(entry).inSeconds, 60);
 
   if (parkingType == 'day') return Quote(minutes, 1, 1000, 1000, null);
 
   if (monthly) {
-    final nights = max(1, _ceilDiv(minutes, 1440));
+    final int nights = max<int>(1, _ceilDiv(minutes, 1440));
     return Quote(minutes, nights, 2000, nights * 2000, entry.add(Duration(days: nights)));
   }
 
   final rate = rates.rateFor(size);
-  final blockMin = (rates.blockHours <= 0 ? 12 : rates.blockHours) * 60;
-  final windowMin = (rates.overstayHours * 60).round();
-  final stdBlocks = 1 + max(0, _ceilDiv(minutes - windowMin, blockMin) - 1);
-  final stdMax = _ceilDiv(30 * 1440, blockMin);
-  final paidUntil = stdMax * blockMin;
-  final longBlocks = minutes > paidUntil + windowMin ? _ceilDiv(minutes - paidUntil - windowMin, 1440) : 0;
-  final blocks = min(stdBlocks, stdMax) + longBlocks;
+  final int blockMin = (rates.blockHours <= 0 ? 12 : rates.blockHours) * 60;
+  final int windowMin = (rates.overstayHours * 60).round();
+  final int stdBlocks = 1 + max<int>(0, _ceilDiv(minutes - windowMin, blockMin) - 1);
+  final int stdMax = _ceilDiv(30 * 1440, blockMin);
+  final int paidUntil = stdMax * blockMin;
+  final int longBlocks = minutes > paidUntil + windowMin ? _ceilDiv(minutes - paidUntil - windowMin, 1440) : 0;
+  final int blocks = min<int>(stdBlocks, stdMax) + longBlocks;
 
   DateTime next;
   if (stdBlocks < stdMax) {
