@@ -10,7 +10,7 @@ class Rates {
   final int graceMinutes;
   final num overstayHours;
   final Map<String, SizeRate> sizes;
-  const Rates({this.blockHours = 12, this.graceMinutes = 10, this.overstayHours = 6, this.sizes = const {}});
+  const Rates({this.blockHours = 18, this.graceMinutes = 0, this.overstayHours = 0, this.sizes = const {}});
 
   factory Rates.fromJson(Map<String, dynamic>? j) {
     if (j == null) return const Rates();
@@ -22,14 +22,14 @@ class Rates {
       });
     }
     return Rates(
-      blockHours: ((j['blockHours'] ?? 12) as num).toInt(),
-      graceMinutes: ((j['graceMinutes'] ?? 10) as num).toInt(),
-      overstayHours: (j['overstayHours'] ?? 6) as num,
+      blockHours: ((j['blockHours'] ?? 18) as num).toInt(),
+      graceMinutes: ((j['graceMinutes'] ?? 0) as num).toInt(),
+      overstayHours: (j['overstayHours'] ?? 0) as num,
       sizes: sizes,
     );
   }
 
-  /// UGX per block. The fixed tariff is the fallback: bike 1,000 / car 2,000.
+  /// UGX per day (18 hours). The fixed tariff is the fallback: motorcycle 1,000 / car 2,000.
   num rateFor(String size) => sizes[size]?.ratePerBlock ?? (size == 'motorcycle' ? 1000 : 2000);
 }
 
@@ -106,6 +106,7 @@ class ParkSession {
   final String? plateSource;
   final String? checkedInBy;
   final bool unpaid;
+  final bool backdated; // recorded by an admin as already parked before the app was in use
 
   const ParkSession({
     required this.id,
@@ -131,6 +132,7 @@ class ParkSession {
     this.plateSource,
     this.checkedInBy,
     this.unpaid = false,
+    this.backdated = false,
   });
 
   static DateTime? _dt(dynamic v) => v == null ? null : DateTime.parse(v as String).toLocal();
@@ -167,6 +169,7 @@ class ParkSession {
       plateSource: j['plateSource'] as String?,
       checkedInBy: by is Map ? by['name'] as String? : null,
       unpaid: j['unpaid'] == true,
+      backdated: j['backdated'] == true,
     );
   }
 
@@ -194,6 +197,7 @@ class ParkSession {
         plateSource: plateSource,
         checkedInBy: checkedInBy,
         unpaid: unpaid,
+        backdated: backdated,
       );
 
   /// The same record with one more payment added (used for payments still waiting to be sent).
