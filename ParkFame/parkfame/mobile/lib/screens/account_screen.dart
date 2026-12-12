@@ -59,7 +59,7 @@ class AccountScreen extends StatelessWidget {
         const SizedBox(height: 14),
         if (s.isAdmin && s.allLots.length > 1) _lotPicker(s) else _tile(Icons.place_rounded, 'Parking lot', s.lot?.name ?? '-'),
         _tile(Icons.badge_rounded, 'Role', s.roleLabel),
-        _tile(Icons.timer_rounded, 'Billing', '18 hours a day (24 hours after 30 days)'),
+        _tile(Icons.timer_rounded, 'Billing', '18 hours a day'),
         const SizedBox(height: 16),
         OutlinedButton.icon(
           onPressed: () => confirmSignOut(context),
