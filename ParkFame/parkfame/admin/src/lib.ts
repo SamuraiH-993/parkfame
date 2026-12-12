@@ -14,9 +14,10 @@ export async function api<T = any>(path: string, init: RequestInit = {}): Promis
   return data as T;
 }
 
-export type Size = 'motorcycle' | 'small'; // bike and car only
+export type Size = 'motorcycle' | 'small'; // motorcycle and car only
 export const SIZES: Size[] = ['motorcycle', 'small'];
-export interface Rates { currency: 'UGX'; blockHours: number; graceMinutes: number; overstayHours?: number; bikeLongStayDays?: number; bikeLongStayBlockHours?: number; sizes: Record<Size, { label: string; ratePerBlock: number }> }
+export type ParkingType = 'standard' | 'day';
+export interface Rates { currency: 'UGX'; blockHours: number; graceMinutes: number; overstayHours?: number; sizes: Record<Size, { label: string; ratePerBlock: number }> }
 export interface Lot { id: string; name: string; address: string; capacity: number; active: boolean; rates: Rates }
 export interface Session {
   id: string; lotId: string; lotName: string; plate: string; size: Size; status: 'parked' | 'exited';
@@ -24,7 +25,10 @@ export interface Session {
   entryAt: string; exitAt?: string | null; amount?: number | null; minutes?: number | null; blocks?: number | null;
   paymentMethod?: string | null; backdated?: boolean; monthly?: boolean; paidAmount?: number; unpaid?: boolean; parkingType?: ParkingType; plateSource?: 'scan' | 'manual'; detectedPlate?: string | null; rates: Rates; checkedInBy?: { name: string }; checkedOutBy?: { name: string } | null;
 }
-export interface Activity { id: string; type: 'CHECK_IN' | 'CHECK_OUT' | 'PAYMENT' | 'LOGIN' | 'ADMIN'; message: string; plate?: string; userName: string; lotName?: string; at: string }
+export interface Activity { id: string; type: 'CHECK_IN' | 'CHECK_OUT' | 'PAYMENT' | 'LOGIN' | 'ADMIN'; message: string; plate?: string; userName: string; lotId?: string; lotName?: string; flagged?: boolean; at: string }
+
+/** Same words as the mobile app. */
+export const sizeLabel = (size?: string | null) => (size === 'motorcycle' ? 'Motorcycle' : 'Car');
 
 export const money = (n?: number | null) => `UGX ${Math.round(n ?? 0).toLocaleString('en-US')}`;
 export const fmtDateTime = (iso?: string | null) =>
@@ -33,36 +37,30 @@ export function duration(mins: number) {
   const d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60), m = mins % 60;
   return [d ? `${d}d` : '', h ? `${h}h` : '', `${m}m`].filter(Boolean).join(' ');
 }
-/** Fixed tariff, enforced by the server: bike 1,000 and car 2,000 per block. */
+/** Fixed tariff, enforced by the server: motorcycle 1,000 and car 2,000 per day. */
 export const FIXED_RATES: Record<Size, number> = { motorcycle: 1000, small: 2000 };
 export const DAY_PARKING_FLAT = 1000;
+/** A vehicle's day starts when it is checked in and lasts 18 hours. A new day then starts and is charged again. No grace period. */
+export const DAY_HOURS = 18;
+export const DAY_MINUTES = DAY_HOURS * 60;
+/** For the first 30 days every day is 18 hours. After 30 days the days become 24 hours. */
 export const LONG_STAY_DAYS = 30;
-export type ParkingType = 'standard' | 'day';
-
-/** Same rules as the backend: grace, 6h late-pickup window after each block, 24h blocks after 30 days, flat day parking. */
-export function calcFee(entryMs: number, exitMs: number, size: Size, cfg: Rates, parkingType: ParkingType = 'standard') {
-  const minutes = Math.max(0, Math.ceil((exitMs - entryMs) / 60000));
-  if (parkingType === 'day') return { minutes, blocks: 1, amount: DAY_PARKING_FLAT };
-  if (minutes <= cfg.graceMinutes) return { minutes, blocks: 0, amount: 0 };
-  const rate = FIXED_RATES[size] ?? FIXED_RATES.small; // older records of other vehicle types bill as a car
-  const blockMin = cfg.blockHours * 60;
-  const windowMin = Math.round((cfg.overstayHours ?? 6) * 60);
-  const longMin = 24 * 60;
-  const stdBlocks = 1 + Math.max(0, Math.ceil((minutes - windowMin) / blockMin) - 1);
-  const stdMax = Math.ceil((LONG_STAY_DAYS * 1440) / blockMin);
-  const paidUntil = stdMax * blockMin;
-  const longBlocks = minutes > paidUntil + windowMin ? Math.ceil((minutes - paidUntil - windowMin) / longMin) : 0;
-  const blocks = Math.min(stdBlocks, stdMax) + longBlocks;
-  return { minutes, blocks, amount: blocks * rate };
-}
-
+export const LONG_STAY_MINUTES = LONG_STAY_DAYS * 1440;
 /** A monthly car pays this much for every night (every started 24 hours). */
 export const MONTHLY_NIGHT_RATE = 2000;
 
-/**
- * Fee for a whole stay (same as the backend `stayFee`). Customers pay when they check in, so the first block is
- * always due: no free grace and never less than one block. Monthly cars: UGX 2,000 per night.
- */
+/** Same rules as the backend: one rate for every started 18-hour day counted from check-in, flat day parking. */
+export function calcFee(entryMs: number, exitMs: number, size: Size, _cfg: Rates, parkingType: ParkingType = 'standard') {
+  const minutes = Math.max(0, Math.ceil((exitMs - entryMs) / 60000));
+  if (parkingType === 'day') return { minutes, blocks: 1, amount: DAY_PARKING_FLAT };
+  const rate = FIXED_RATES[size] ?? FIXED_RATES.small; // older records of other vehicle types bill as a car
+  const shortDays = Math.min(Math.max(1, Math.ceil(minutes / DAY_MINUTES)), LONG_STAY_MINUTES / DAY_MINUTES);
+  const longDays = minutes > LONG_STAY_MINUTES ? Math.ceil((minutes - LONG_STAY_MINUTES) / 1440) : 0;
+  const blocks = shortDays + longDays;
+  return { minutes, blocks, amount: blocks * rate };
+}
+
+/** Fee for a whole stay (same as the backend `stayFee`). The first day is always due from the moment of check-in. */
 export function stayFee(entryMs: number, endMs: number, size: Size, cfg: Rates, parkingType: ParkingType = 'standard', monthly = false) {
   const end = Math.max(endMs, entryMs + 60000);
   if (monthly && parkingType !== 'day') {
@@ -70,8 +68,16 @@ export function stayFee(entryMs: number, endMs: number, size: Size, cfg: Rates, 
     const nights = Math.max(1, Math.ceil(minutes / 1440));
     return { minutes, blocks: nights, amount: nights * MONTHLY_NIGHT_RATE };
   }
-  return calcFee(entryMs, end, size, { ...cfg, graceMinutes: 0 }, parkingType);
+  return calcFee(entryMs, end, size, cfg, parkingType);
 }
+
+/** What a vehicle costs: the final fee once it left, the live fee while it is parked. */
+export function feeOf(s: Session, nowMs = Date.now()) {
+  if (s.status === 'exited') return s.amount ?? 0;
+  return stayFee(new Date(s.entryAt).getTime(), nowMs, s.size, s.rates, s.parkingType ?? 'standard', s.monthly === true).amount;
+}
+/** What the vehicle still owes (0 = paid in full). */
+export const balanceOf = (s: Session, nowMs = Date.now()) => Math.max(0, feeOf(s, nowMs) - (s.paidAmount ?? 0));
 
 /** Auto-refreshing fetch: the admin sees mobile-app activity within seconds */
 export function usePoll<T>(fn: () => Promise<T>, ms: number, deps: unknown[] = []) {
@@ -94,3 +100,8 @@ export function usePoll<T>(fn: () => Promise<T>, ms: number, deps: unknown[] = [
   }, [ms, reload, ...deps]);
   return { data, error, loading, reload };
 }
+
+/** The super admin (the owner) has no list of lots: they see every parking lot. A lot admin only sees their own lots. */
+export const isMain = (u: { lotIds?: string[] | null } | null) => !!u && !Array.isArray(u.lotIds);
+export const roleLabel = (u: { role: string; lotIds?: string[] | null }) =>
+  u.role === 'attendant' ? 'Attendant' : Array.isArray(u.lotIds) ? 'Lot admin' : 'Super admin';
