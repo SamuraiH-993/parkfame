@@ -10,7 +10,7 @@ import '../widgets.dart';
 
 /// Check in, in three steps:
 ///   1. choose Motorcycle or Car
-///   2. scan the number plate (scan once, scan again if it was not read well, then type it manually)
+///   2. scan the number plate (scan once, scan again, then type it manually and check it against the photo)
 ///   3. owner name and phone (both optional)
 class CheckInScreen extends StatefulWidget {
   const CheckInScreen({super.key});
@@ -25,7 +25,7 @@ class _CheckInScreenState extends State<CheckInScreen> {
   final _owner = TextEditingController();
   final _phone = TextEditingController();
 
-  /// A plate that was not read after this many scans is entered manually.
+  /// From this many scans on (the first scan and one rescan) the plate is entered manually.
   static const int _maxScans = 2;
 
   Uint8List? _photo;
@@ -105,11 +105,13 @@ class _CheckInScreenState extends State<CheckInScreen> {
       if (mounted) {
         setState(() {
           _scanning = false;
-          // scanned again and still not read well: the plate is entered manually
-          if (_detected == null && _scans >= _maxScans) _manual = true;
+          // scanned a second time: the plate is always entered manually, because plates can be faded, old or misread
+          // (what the scanner read stays in the field so the attendant only has to correct it)
+          if (_scans >= _maxScans) _manual = true;
         });
         if (_manual) {
-          // wait for the field to become editable, then open the keyboard on it
+          // wait for the field to become editable, then open the keyboard on it with the text selected
+          _plate.selection = TextSelection(baseOffset: 0, extentOffset: _plate.text.length);
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) _plateFocus.requestFocus();
           });
@@ -298,7 +300,12 @@ class _CheckInScreenState extends State<CheckInScreen> {
                 if (locked)
                   const Text('Plate read by the scanner. It cannot be edited.', style: TextStyle(color: Brand.ok, fontSize: 12))
                 else if (_manual)
-                  const Text('The scanner could not read the plate after scanning again. Type it manually. It will be flagged for the admin.', style: TextStyle(color: Brand.warn, fontSize: 12))
+                  Text(
+                    _detected == null
+                        ? 'The plate could not be read after scanning twice. Type it manually. It will be flagged for the admin.'
+                        : 'Scanned twice. Check the plate against the photo and correct it if it is wrong. It will be flagged as a manual entry.',
+                    style: const TextStyle(color: Brand.warn, fontSize: 12),
+                  )
                 else
                   const Text('The plate was not read clearly. Scan it again.', style: TextStyle(color: Brand.warn, fontSize: 12)),
               ],
