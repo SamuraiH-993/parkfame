@@ -7,6 +7,7 @@ import 'checkin_screen.dart';
 import 'history_screen.dart';
 import 'not_paid_screen.dart';
 import 'parked_screen.dart';
+import 'splash_screen.dart';
 
 class Shell extends StatefulWidget {
   const Shell({super.key});
@@ -39,7 +40,7 @@ class _ShellState extends State<Shell> {
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                   const Icon(Icons.cloud_off_rounded, size: 56, color: Brand.muted),
                   const SizedBox(height: 16),
-                  Text(s.error!, textAlign: TextAlign.center),
+                  Text(s.error!, textAlign: TextAlign.center, style: const TextStyle(fontSize: 15, height: 1.4)),
                   const SizedBox(height: 20),
                   FilledButton(onPressed: () => s.bootstrap(), child: const Text('Try again')),
                   const SizedBox(height: 10),
@@ -50,15 +51,7 @@ class _ShellState extends State<Shell> {
           ),
         );
       }
-      return const Scaffold(
-        body: Center(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            CircularProgressIndicator(),
-            SizedBox(height: 16),
-            Text('Opening ParkFame...', style: TextStyle(color: Brand.muted)),
-          ]),
-        ),
-      );
+      return const SplashScreen(tagline: 'Opening ParkFame...', instant: true);
     }
 
     final pages = <Widget>[
@@ -79,7 +72,7 @@ class _ShellState extends State<Shell> {
         onDestinationSelected: (i) => setState(() => _tab = i),
         destinations: [
           const NavigationDestination(icon: Icon(Icons.local_parking_rounded), label: 'Parked'),
-          const NavigationDestination(icon: Icon(Icons.add_a_photo_rounded), label: 'Check in'),
+          const NavigationDestination(icon: Icon(Icons.add_circle_outline_rounded), selectedIcon: Icon(Icons.add_circle_rounded), label: 'Check in'),
           NavigationDestination(
             icon: Badge(isLabelVisible: s.notPaidCount > 0, label: Text('${s.notPaidCount}'), child: const Icon(Icons.money_off_rounded)),
             label: 'Not paid',
