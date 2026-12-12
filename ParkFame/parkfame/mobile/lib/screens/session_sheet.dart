@@ -6,11 +6,15 @@ import '../app_state.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../utils.dart';
+import '../widgets.dart';
 
 /// One vehicle in a list (Parked, Not paid, History).
+/// [showDefaults] = always show how many times this vehicle has defaulted (the Not paid screen); elsewhere the tag only
+/// appears from the second time.
 class SessionTile extends StatelessWidget {
   final ParkSession s;
-  const SessionTile({super.key, required this.s});
+  final bool showDefaults;
+  const SessionTile({super.key, required this.s, this.showDefaults = false});
 
   @override
   Widget build(BuildContext context) {
@@ -18,54 +22,54 @@ class SessionTile extends StatelessWidget {
     final owing = st.balanceOf(s);
     final fee = st.feeOf(s);
     final times = st.timesNotPaid(s.plate);
-    return InkWell(
-      borderRadius: BorderRadius.circular(16),
-      onTap: () => showSessionSheet(context, s),
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(color: Brand.surface, borderRadius: BorderRadius.circular(16)),
-        child: Row(children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(color: Brand.surface2, borderRadius: BorderRadius.circular(12)),
-            child: Icon(s.size == 'motorcycle' ? Icons.two_wheeler_rounded : Icons.directions_car_rounded, color: Brand.accent),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Wrap(spacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-                Text(s.plate, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, letterSpacing: .5)),
-                if (s.monthly) _chip('MONTHLY', Brand.ok),
-                if (s.parkingType == 'day') _chip('DAY', Brand.accent),
-                if (s.pending) _chip('NOT SENT', Brand.warn),
-                if (times > 1) _chip('${times}x unpaid', Brand.danger),
-              ]),
-              const SizedBox(height: 3),
-              Text(
-                s.status == 'exited' && s.exitAt != null ? 'In ${fmtDateTime(s.entryAt)}  -  Out ${fmtDateTime(s.exitAt!)}' : 'In ${fmtDateTime(s.entryAt)}',
-                style: const TextStyle(color: Brand.muted, fontSize: 12),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: Brand.surface,
+        borderRadius: BorderRadius.circular(18),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: () => showSessionSheet(context, s),
+          child: Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(18), border: Border.all(color: Brand.line)),
+            child: Row(children: [
+              PfVehicleBadge(s.size),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(s.plate, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, letterSpacing: .5)),
+                  const SizedBox(height: 3),
+                  Text(
+                    s.status == 'exited' && s.exitAt != null ? 'In ${fmtDateTime(s.entryAt)}  -  Out ${fmtDateTime(s.exitAt!)}' : 'In ${fmtDateTime(s.entryAt)}',
+                    style: const TextStyle(color: Brand.muted, fontSize: 12),
+                  ),
+                  if (s.monthly || s.parkingType == 'day' || s.pending || s.backdated || (showDefaults ? times > 0 : times > 1)) ...[
+                    const SizedBox(height: 6),
+                    Wrap(spacing: 6, runSpacing: 4, children: [
+                      if (showDefaults ? times > 0 : times > 1) PfChip('Defaulted $times\u00D7', Brand.danger),
+                      if (s.monthly) const PfChip('Monthly', Brand.ok),
+                      if (s.parkingType == 'day') const PfChip('Day parking', Brand.accent),
+                      if (s.backdated) const PfChip('Back-dated', Brand.warn),
+                      if (s.pending) const PfChip('Not sent', Brand.warn),
+                    ]),
+                  ],
+                ]),
               ),
+              const SizedBox(width: 8),
+              Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                Text(money(fee), style: const TextStyle(fontWeight: FontWeight.w800)),
+                const SizedBox(height: 2),
+                owing > 0
+                    ? Text('owes ${money(owing)}', style: const TextStyle(color: Brand.danger, fontSize: 12, fontWeight: FontWeight.w700))
+                    : const Text('paid', style: TextStyle(color: Brand.ok, fontSize: 12, fontWeight: FontWeight.w700)),
+              ]),
             ]),
           ),
-          Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            Text(money(fee), style: const TextStyle(fontWeight: FontWeight.w800)),
-            const SizedBox(height: 2),
-            owing > 0
-                ? Text('owes ${money(owing)}', style: const TextStyle(color: Brand.danger, fontSize: 12, fontWeight: FontWeight.w700))
-                : const Text('paid', style: TextStyle(color: Brand.ok, fontSize: 12, fontWeight: FontWeight.w700)),
-          ]),
-        ]),
+        ),
       ),
     );
   }
-
-  Widget _chip(String t, Color c) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-        decoration: BoxDecoration(color: c.withValues(alpha: .18), borderRadius: BorderRadius.circular(99)),
-        child: Text(t, style: TextStyle(color: c, fontSize: 10, fontWeight: FontWeight.w800)),
-      );
 }
 
 Future<void> showSessionSheet(BuildContext context, ParkSession session) {
@@ -73,7 +77,7 @@ Future<void> showSessionSheet(BuildContext context, ParkSession session) {
     context: context,
     isScrollControlled: true,
     backgroundColor: Brand.surface,
-    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
     builder: (_) => SessionSheet(initial: session),
   );
 }
@@ -193,7 +197,9 @@ class _SessionSheetState extends State<SessionSheet> {
     final s = _current(st);
     final fee = st.feeOf(s);
     final owing = st.balanceOf(s);
+    final times = st.timesNotPaid(s.plate);
     final q = s.status == 'parked' ? st.localQuote(s) : null;
+    final lotName = s.lotName ?? st.lot?.name;
     return DraggableScrollableSheet(
       expand: false,
       initialChildSize: .85,
@@ -201,11 +207,23 @@ class _SessionSheetState extends State<SessionSheet> {
       minChildSize: .4,
       builder: (_, scroll) => ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(20, 14, 20, 28), children: [
         Center(child: Container(width: 44, height: 4, decoration: BoxDecoration(color: Brand.muted.withValues(alpha: .5), borderRadius: BorderRadius.circular(4)))),
-        const SizedBox(height: 14),
-        Text(s.plate, style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w900, letterSpacing: 1)),
-        const SizedBox(height: 4),
-        Text('${sizeLabel(s.size)}${s.parkingType == 'day' ? ' - Day parking' : ''}${s.monthly ? ' - Monthly' : ''}${s.plateSource == 'manual' ? ' - entered manually' : ''}',
-            style: const TextStyle(color: Brand.muted)),
+        const SizedBox(height: 16),
+        Row(children: [
+          PfVehicleBadge(s.size, box: 52),
+          const SizedBox(width: 14),
+          Expanded(child: Text(s.plate, style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w900, letterSpacing: 1))),
+        ]),
+        const SizedBox(height: 10),
+        Wrap(spacing: 6, runSpacing: 4, children: [
+          PfChip(sizeLabel(s.size), Brand.accent),
+          PfChip(s.status == 'parked' ? 'Parked' : 'Left', Brand.muted),
+          if (owing > 0) PfChip('Not paid', Brand.danger),
+          if (times > 0) PfChip('Defaulted $times\u00D7', Brand.danger),
+          if (s.monthly) const PfChip('Monthly', Brand.ok),
+          if (s.parkingType == 'day') const PfChip('Day parking', Brand.accent),
+          if (s.backdated) const PfChip('Back-dated', Brand.warn),
+          if (s.plateSource == 'manual' && !s.backdated) const PfChip('Entered manually', Brand.warn),
+        ]),
         const SizedBox(height: 14),
         FutureBuilder<Uint8List?>(
           future: _photo,
@@ -214,10 +232,11 @@ class _SessionSheetState extends State<SessionSheet> {
               return const SizedBox(height: 150, child: Center(child: CircularProgressIndicator()));
             }
             if (snap.data == null) return const SizedBox.shrink();
-            return ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.memory(snap.data!, fit: BoxFit.cover, height: 190, width: double.infinity));
+            return ClipRRect(borderRadius: BorderRadius.circular(16), child: Image.memory(snap.data!, fit: BoxFit.cover, height: 190, width: double.infinity));
           },
         ),
         const SizedBox(height: 14),
+        if (lotName != null && lotName.isNotEmpty) _line('Parking lot', lotName),
         _line('Checked in', fmtDateTime(s.entryAt)),
         if (s.exitAt != null) _line('Left', fmtDateTime(s.exitAt!)),
         if (q != null) _line('Parked for', fmtDuration(q.minutes)),
@@ -225,10 +244,10 @@ class _SessionSheetState extends State<SessionSheet> {
         if (s.ownerPhone != null && s.ownerPhone!.isNotEmpty) _line('Phone', s.ownerPhone!),
         if (s.checkedInBy != null) _line('Checked in by', s.checkedInBy!),
         const Divider(height: 28),
-        _line('Fee so far', money(fee)),
+        _line(s.status == 'parked' ? 'Fee so far' : 'Fee', money(fee)),
         _line('Paid', money(s.paidAmount)),
         _line('Still owing', money(owing), color: owing > 0 ? Brand.danger : Brand.ok),
-        if (q?.nextIncreaseAt != null && s.parkingType != 'day') _line('Next charge from', fmtDateTime(q!.nextIncreaseAt!)),
+        if (q?.nextIncreaseAt != null && s.parkingType != 'day') _line('Next day starts', fmtDateTime(q!.nextIncreaseAt!)),
         const SizedBox(height: 18),
         if (owing > 0) FilledButton.icon(onPressed: _busy ? null : () => _pay(st, s), icon: const Icon(Icons.payments_rounded), label: const Text('Receive payment')),
         if (s.status == 'parked') ...[
@@ -237,7 +256,7 @@ class _SessionSheetState extends State<SessionSheet> {
             onPressed: _busy ? null : () => _checkOut(st, s),
             icon: const Icon(Icons.logout_rounded),
             label: const Text('Check out (vehicle leaves)'),
-            style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+            style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
           ),
         ],
       ]),
