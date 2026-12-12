@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../app_state.dart';
 import '../theme.dart';
 import '../utils.dart';
+import '../widgets.dart';
 import 'session_sheet.dart';
 
 class NotPaidScreen extends StatelessWidget {
@@ -13,30 +14,38 @@ class NotPaidScreen extends StatelessWidget {
     final s = context.watch<AppState>();
     final list = s.notPaid;
     num total = 0;
+    final repeat = <String>{};
     for (final x in list) {
       total += s.balanceOf(x);
+      if (s.timesNotPaid(x.plate) > 1) repeat.add(normPlate(x.plate));
     }
     return SafeArea(
       child: RefreshIndicator(
         onRefresh: s.refresh,
         child: ListView(padding: const EdgeInsets.all(16), children: [
-          const Text('Not paid', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(color: Brand.surface, borderRadius: BorderRadius.circular(16)),
+          const PfHeader('Not paid', subtitle: 'Vehicles that still owe money. The tag shows how many times a vehicle has defaulted.'),
+          PfCard(
             child: Row(children: [
               const Icon(Icons.money_off_rounded, color: Brand.danger),
               const SizedBox(width: 12),
-              Expanded(child: Text('${list.length} vehicle(s) owe', style: const TextStyle(color: Brand.muted))),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('${list.length} vehicle${list.length == 1 ? '' : 's'} owe', style: const TextStyle(color: Brand.muted)),
+                  if (repeat.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text('${repeat.length} repeat defaulter${repeat.length == 1 ? '' : 's'}', style: const TextStyle(color: Brand.warn, fontSize: 12, fontWeight: FontWeight.w700)),
+                    ),
+                ]),
+              ),
               Text(money(total), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: Brand.danger)),
             ]),
           ),
           const SizedBox(height: 14),
           if (list.isEmpty)
-            const Padding(padding: EdgeInsets.only(top: 50), child: Center(child: Text('Everyone has paid. 🎉', style: TextStyle(color: Brand.muted))))
+            const PfEmpty(Icons.verified_rounded, 'Everyone has paid.')
           else
-            for (final x in list) SessionTile(s: x),
+            for (final x in list) SessionTile(s: x, showDefaults: true),
         ]),
       ),
     );
