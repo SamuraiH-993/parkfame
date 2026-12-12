@@ -1,7 +1,9 @@
 import { FormEvent, useState } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from './auth';
+import { isMain, roleLabel } from './lib';
 import { ActivityPage, DashboardPage, LotsPage, MonthlyPage, UsersPage, VehiclesPage } from './pages';
+import { Icon, LogoMark, Splash, Tag, Wordmark } from './ui';
 
 function Login() {
   const { login, error } = useAuth();
@@ -16,35 +18,58 @@ function Login() {
   };
   return (
     <div className="center">
-      <form className="card login" onSubmit={submit}>
-        <h1>ParkFame Admin</h1>
-        <input type="email" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} required />
-        <input type="password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} required />
-        {error && <div className="err">{error}</div>}
-        <button disabled={busy} style={{ width: '100%' }}>{busy ? 'Signing in...' : 'Sign in'}</button>
-      </form>
+      <div className="login">
+        <div className="brand">
+          <LogoMark size={84} />
+          <Wordmark size={36} />
+          <p>Smart parking, simplified</p>
+        </div>
+        <form onSubmit={submit}>
+          <label className="field"><span>Email</span>
+            <input type="email" placeholder="Email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required />
+          </label>
+          <label className="field"><span>Password</span>
+            <input type="password" placeholder="Password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+          </label>
+          {error && <div className="err">{error}</div>}
+          <button disabled={busy} style={{ width: '100%' }}>{busy ? 'Signing in...' : 'Sign in'}</button>
+        </form>
+        <div className="foot">Accounts are created by your administrator.</div>
+      </div>
     </div>
   );
 }
 
 export default function App() {
   const { user, loading, logout } = useAuth();
-  if (loading) return <div className="center">Loading...</div>;
+  if (loading) return <Splash />;
   if (!user) return <Login />;
   const link = ({ isActive }: { isActive: boolean }) => (isActive ? 'active' : '');
+  const main = isMain(user);
   return (
     <div className="layout">
-      <nav className="side">
-        <h2>ParkFame</h2>
-        <NavLink to="/" end className={link}>Dashboard</NavLink>
-        <NavLink to="/vehicles" className={link}>Vehicles</NavLink>
-        <NavLink to="/monthly" className={link}>Monthly payers</NavLink>
-        <NavLink to="/activity" className={link}>Live activity</NavLink>
-        <NavLink to="/lots" className={link}>Lots &amp; rates</NavLink>
-        <NavLink to="/users" className={link}>Staff</NavLink>
-        <div className="who">{user.name}<br />{user.email}<br /><a href="#" onClick={(e) => { e.preventDefault(); logout(); }}>Sign out</a></div>
-      </nav>
+      <aside className="side">
+        <div className="brand"><LogoMark size={38} /><Wordmark size={22} /></div>
+        <nav>
+          <NavLink to="/" end className={link}><Icon name="dashboard" />Dashboard</NavLink>
+          <NavLink to="/vehicles" className={link}><Icon name="car" />Vehicles</NavLink>
+          <NavLink to="/monthly" className={link}><Icon name="calendar" />Monthly payers</NavLink>
+          <NavLink to="/activity" className={link}><Icon name="activity" />Live activity</NavLink>
+          <NavLink to="/lots" className={link}><Icon name="pin" />Lots &amp; rates</NavLink>
+          <NavLink to="/users" className={link}><Icon name="users" />Staff</NavLink>
+        </nav>
+        <div className="who">
+          <div className="name">{user.name}</div>
+          <div className="mail">{user.email}</div>
+          <div className="role"><Tag tone={main ? 'accent' : 'warn'}>{roleLabel(user)}</Tag></div>
+          <button className="ghost small" onClick={() => logout()}><Icon name="logout" size={14} />Sign out</button>
+        </div>
+      </aside>
       <main className="main">
+        <div className="mobilebar">
+          <div className="brand"><LogoMark size={32} /><Wordmark size={20} /></div>
+          <button className="ghost small" onClick={() => logout()}><Icon name="logout" size={14} />Sign out</button>
+        </div>
         <Routes>
           <Route path="/" element={<DashboardPage />} />
           <Route path="/vehicles" element={<VehiclesPage />} />
