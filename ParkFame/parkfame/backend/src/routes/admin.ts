@@ -2,9 +2,9 @@ import { Router } from 'express';
 import { randomUUID } from 'crypto';
 import { z } from 'zod';
 import { createAuthUser, deleteAuthUser, updateAuthUser } from '../supabase';
-import { json, pool, row, rows, update } from '../db';
+import { json, pool, row, rows, tx, update } from '../db';
 import { applyFixedRates, defaultRates } from '../billing';
-import { cached } from '../lib/cache';
+import { cached, clearCache } from '../lib/cache';
 import { canAccessLot, forgetUser, isSuperAdmin, lotScope, requireAdmin, requireSuperAdmin } from '../middleware';
 import { activityDto, asyncH, HttpError, logAdmin, serialize } from '../lib/util';
 
@@ -78,16 +78,34 @@ r.put('/lots/:id', requireAdmin, asyncH(async (req, res) => {
 
 r.delete('/lots/:id', requireSuperAdmin, asyncH(async (req, res) => {
   const id = req.params.id;
+  const force = req.query.force === 'true';
   const lot = await row('select * from lots where id = $1', [id]);
   if (!lot) throw new HttpError(404, 'Lot not found');
-  const parked = await row(`select count(*)::int as n from sessions where lot_id = $1 and status = 'parked'`, [id]);
-  if (parked.n > 0) throw new HttpError(409, `${parked.n} vehicle(s) are still parked in this lot. Check them out first.`);
-  const staff = await row(`select count(*)::int as n from users where lot_id = $1 and role = 'attendant'`, [id]);
-  if (staff.n > 0) throw new HttpError(409, 'This lot still has attendants. Move or delete them first.');
-  // take the lot away from any lot admin who managed it
-  await pool.query(`update users set lot_ids = array_remove(lot_ids, $1) where role = 'admin' and $1 = any(lot_ids)`, [id]);
-  await pool.query('delete from lots where id = $1', [id]);
-  await logAdmin(req.user!, `deleted parking lot ${lot.name} (past records are kept)`);
+  if (!force) {
+    const parked = await row(`select count(*)::int as n from sessions where lot_id = $1 and status = 'parked'`, [id]);
+    if (parked.n > 0) throw new HttpError(409, `${parked.n} vehicle(s) are still parked in this lot. Check them out first, or delete the lot with everything in it.`);
+    const staff = await row(`select count(*)::int as n from users where lot_id = $1 and role = 'attendant'`, [id]);
+    if (staff.n > 0) throw new HttpError(409, 'This lot still has attendants. Move or delete them first, or delete the lot with everything in it.');
+    // take the lot away from any lot admin who managed it
+    await pool.query(`update users set lot_ids = array_remove(lot_ids, $1) where role = 'admin' and $1 = any(lot_ids)`, [id]);
+    await pool.query('delete from lots where id = $1', [id]);
+    await logAdmin(req.user!, `deleted parking lot ${lot.name} (past records are kept)`);
+    return res.json({ ok: true });
+  }
+  // Super admin: delete the lot together with everything in it (vehicles, photos, payments, activity, monthly payers, attendants)
+  const attendants = await rows(`select uid from users where lot_id = $1 and role = 'attendant'`, [id]);
+  for (const a of attendants) { await deleteAuthUser(a.uid).catch(() => {}); forgetUser(a.uid); }
+  await tx(async (c) => {
+    await c.query(`update users set lot_ids = array_remove(lot_ids, $1) where role = 'admin' and $1 = any(lot_ids)`, [id]);
+    await c.query('delete from payments where lot_id = $1', [id]);
+    await c.query('delete from activity where lot_id = $1', [id]);
+    await c.query('delete from monthly_plates where lot_id = $1', [id]);
+    await c.query('delete from sessions where lot_id = $1', [id]); // photos go with them
+    await c.query(`delete from users where lot_id = $1 and role = 'attendant'`, [id]);
+    await c.query('delete from lots where id = $1', [id]);
+  });
+  clearCache();
+  await logAdmin(req.user!, `deleted parking lot ${lot.name} with everything in it`);
   res.json({ ok: true });
 }));
 
@@ -305,9 +323,47 @@ r.get('/activity', requireAdmin, asyncH(async (req, res) => {
   const where: string[] = []; const p: unknown[] = [];
   if (lotId) { p.push(lotId); where.push(`lot_id = $${p.length}`); }
   else if (scope) { p.push(scope); where.push(`lot_id = any($${p.length}::text[])`); }
+  // A lot admin never sees what the super admin does (their sign-ins, edits and deletions).
+  if (scope) where.push(`(user_id is null or user_id not in (select uid from users where role = 'admin' and lot_ids is null and lot_id is null))`);
   p.push(limit);
   const list = await rows(`select * from activity ${where.length ? 'where ' + where.join(' and ') : ''} order by at desc limit $${p.length}`, p);
   res.json(list.map(activityDto));
+}));
+
+// Super admin only: delete activity lines (one, or every line of the chosen lot / all lots)
+// Deleting a PAYMENT line also takes that payment out of the vehicle and out of every cash figure and total.
+r.delete('/activity/:id', requireSuperAdmin, asyncH(async (req, res) => {
+  await tx(async (c) => {
+    const a = await row('select * from activity where id = $1', [req.params.id], c);
+    if (!a) return;
+    if (a.type === 'PAYMENT' && a.session_id && a.amount != null) {
+      const pay = await row('select id from payments where session_id = $1 and amount = $2 and at = $3 limit 1', [a.session_id, a.amount, a.at], c);
+      if (pay) {
+        await c.query('delete from payments where id = $1', [pay.id]);
+        const s = await row('select * from sessions where id = $1 for update', [a.session_id], c);
+        if (s) {
+          let removed = false;
+          const kept = ((s.payments ?? []) as any[]).filter((x) => {
+            if (!removed && x.amount === a.amount && new Date(x.at).getTime() === (a.at as Date).getTime()) { removed = true; return false; }
+            return true;
+          });
+          const paid = Math.max(0, (s.paid_amount ?? 0) - a.amount);
+          const f: Record<string, unknown> = { paid_amount: paid, payments: json(kept) };
+          if (s.status === 'exited') f.unpaid = (s.amount ?? 0) - paid > 0;
+          await update('sessions', 'id', s.id, f, c);
+        }
+      }
+    }
+    await c.query('delete from activity where id = $1', [req.params.id]);
+  });
+  clearCache();
+  res.json({ ok: true });
+}));
+r.delete('/activity', requireSuperAdmin, asyncH(async (req, res) => {
+  const lotId = (req.query.lotId as string | undefined) || undefined;
+  if (lotId) await pool.query('delete from activity where lot_id = $1', [lotId]);
+  else await pool.query('delete from activity');
+  res.json({ ok: true });
 }));
 
 export default r;
