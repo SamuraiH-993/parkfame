@@ -350,16 +350,20 @@ export function ActivityPage() {
   const { data: lots } = useLots();
   const [lotId, setLotId] = useState('');
   const qs = new URLSearchParams({ limit: '100', ...(lotId ? { lotId } : {}) }).toString();
-  const { data, error } = usePoll(() => api<Activity[]>(`/api/activity?${qs}`), 8_000, [qs]);
+  const { data, error, reload } = usePoll(() => api<Activity[]>(`/api/activity?${qs}`), 8_000, [qs]);
+  const [err, setErr] = useState('');
+  const main = isMain(user);
+  const remove = async (path: string) => { setErr(''); try { await api(path, { method: 'DELETE' }); reload(); } catch (x: any) { setErr(x.message); } };
   return (
     <>
       <PageHead title="Live activity" sub={isMain(user) ? `Everything happening in ${lotId ? scopeText(user, lots, lotId) : 'all parking lots'}` : `Everything happening in ${scopeText(user, lots, lotId)}`}>
         <LotSelect lots={lots} value={lotId} onChange={setLotId} />
+        {main && <button className="danger" onClick={() => { if (confirm(`Delete ALL activity lines of ${lotId ? scopeText(user, lots, lotId) : 'all parking lots'}? Only the log is cleared; cash and vehicles are not changed.`)) remove(`/api/activity${lotId ? `?lotId=${encodeURIComponent(lotId)}` : ''}`); }}><Icon name="x" size={16} />Clear activity</button>}
       </PageHead>
-      <Err msg={error} />
+      <Err msg={error || err} />
       <div className="card pad0 wrap">
         <table>
-          <thead><tr><th>Time</th><th>Type</th><th>Parking lot</th><th>Event</th></tr></thead>
+          <thead><tr><th>Time</th><th>Type</th><th>Parking lot</th><th>Event</th>{main && <th></th>}</tr></thead>
           <tbody>
             {(data ?? []).map((a) => (
               <tr key={a.id}>
@@ -367,6 +371,7 @@ export function ActivityPage() {
                 <td><Tag tone={a.flagged ? 'danger' : ACTIVITY_TONE[a.type] ?? 'neutral'}>{ACTIVITY_LABEL[a.type] ?? a.type}</Tag></td>
                 <td>{a.lotName ?? '-'}</td>
                 <td>{a.message}</td>
+                {main && <td><button className="danger small" onClick={() => { if (a.type !== 'PAYMENT' || confirm('This also removes this payment from the vehicle and from the cash totals. Continue?')) remove(`/api/activity/${a.id}`); }}>Delete</button></td>}
               </tr>
             ))}
           </tbody>
@@ -403,7 +408,14 @@ export function LotsPage() {
   };
   const del = async (l: Lot) => {
     if (!confirm(`Delete lot ${l.name}?`)) return;
-    try { await api(`/api/lots/${l.id}`, { method: 'DELETE' }); reload(); } catch (x: any) { setErr(x.message); }
+    setErr('');
+    try { await api(`/api/lots/${l.id}`, { method: 'DELETE' }); reload(); return; } catch (x: any) {
+      // vehicles or attendants are still in the lot: the super admin may delete everything in it
+      if (!confirm(`${x.message}\n\nDelete ${l.name} WITH EVERYTHING IN IT (vehicles, photos, payments, activity, monthly payers and attendants)? This cannot be undone.`)) return;
+      const typed = prompt(`Type the lot name to confirm: ${l.name}`);
+      if ((typed ?? '').trim() !== l.name) { setErr('The name did not match. Nothing was deleted.'); return; }
+      try { await api(`/api/lots/${l.id}?force=true`, { method: 'DELETE' }); reload(); } catch (y: any) { setErr(y.message); }
+    }
   };
 
   return (
