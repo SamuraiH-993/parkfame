@@ -284,6 +284,7 @@ r.patch('/:id', requireSuperAdmin, asyncH(async (req, res) => {
 r.delete('/:id', requireSuperAdmin, asyncH(async (req, res) => {
   const s = await row('select * from sessions where id = $1', [req.params.id]);
   if (!s) throw new HttpError(404, 'Not found');
+  await pool.query('delete from payments where session_id = $1', [req.params.id]); // its cash leaves the totals too
   await pool.query('delete from sessions where id = $1', [req.params.id]); // the photo row is removed with it
   clearCache();
   await logAdmin(req.user!, `deleted the record of ${s.plate}`, { plate: s.plate, lotId: s.lot_id, lotName: s.lot_name });
