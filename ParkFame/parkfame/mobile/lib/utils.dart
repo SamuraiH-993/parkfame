@@ -36,8 +36,12 @@ String sizeLabel(String size) => size == 'motorcycle' ? 'Motorcycle' : 'Car';
 int _ceilDiv(int a, int b) => a <= 0 ? 0 : (a + b - 1) ~/ b;
 
 /// Same rules as the server (backend/src/billing.ts), so the phone can show a price without internet.
-/// The first block is always due at check-in (no free grace). Day parking = flat 1,000.
-/// Monthly cars pay 2,000 for every started night. After 30 days the blocks become 24 hours.
+/// A vehicle's day starts the moment it is checked in and lasts 18 hours (no grace period): after 18 hours a new day
+/// starts for that vehicle and is charged again. Day parking = flat 1,000. Monthly cars pay 2,000 for every started night.
+/// For the first 30 days every day is 18 hours. After 30 days the days become 24 hours.
+const int dayMinutes = 18 * 60;
+const int longStayMinutes = 30 * 1440;
+
 Quote stayQuote(DateTime entry, DateTime end, String size, Rates rates, {String parkingType = 'standard', bool monthly = false}) {
   final stop = end.isBefore(entry.add(const Duration(minutes: 1))) ? entry.add(const Duration(minutes: 1)) : end;
   final int minutes = _ceilDiv(stop.difference(entry).inSeconds, 60);
@@ -50,19 +54,12 @@ Quote stayQuote(DateTime entry, DateTime end, String size, Rates rates, {String 
   }
 
   final rate = rates.rateFor(size);
-  final int blockMin = (rates.blockHours <= 0 ? 12 : rates.blockHours) * 60;
-  final int windowMin = (rates.overstayHours * 60).round();
-  final int stdBlocks = 1 + max<int>(0, _ceilDiv(minutes - windowMin, blockMin) - 1);
-  final int stdMax = _ceilDiv(30 * 1440, blockMin);
-  final int paidUntil = stdMax * blockMin;
-  final int longBlocks = minutes > paidUntil + windowMin ? _ceilDiv(minutes - paidUntil - windowMin, 1440) : 0;
-  final int blocks = min<int>(stdBlocks, stdMax) + longBlocks;
-
-  DateTime next;
-  if (stdBlocks < stdMax) {
-    next = entry.add(Duration(minutes: windowMin + stdBlocks * blockMin + 1));
-  } else {
-    next = entry.add(Duration(minutes: paidUntil + windowMin + longBlocks * 1440 + 1));
-  }
+  final int shortDays = min<int>(max<int>(1, _ceilDiv(minutes, dayMinutes)), longStayMinutes ~/ dayMinutes);
+  final int longDays = minutes > longStayMinutes ? _ceilDiv(minutes - longStayMinutes, 1440) : 0;
+  final int blocks = shortDays + longDays;
+  // the next day (and the next charge) starts just after the current day ends
+  final DateTime next = longDays == 0 && shortDays * dayMinutes < longStayMinutes
+      ? entry.add(Duration(minutes: shortDays * dayMinutes + 1))
+      : entry.add(Duration(minutes: longStayMinutes + longDays * 1440 + 1));
   return Quote(minutes, blocks, rate, blocks * rate, next);
 }
