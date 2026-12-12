@@ -265,10 +265,11 @@ class _SessionSheetState extends State<SessionSheet> {
 
   Widget _line(String k, String v, {Color? color}) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Row(children: [
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(k, style: const TextStyle(color: Brand.muted)),
-          const Spacer(),
-          Flexible(child: Text(v, textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.w700, color: color))),
+          const SizedBox(width: 16),
+          // the value takes all the remaining width and is right-aligned, so every value lines up on the right edge
+          Expanded(child: Text(v, textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.w700, color: color))),
         ]),
       );
 }
