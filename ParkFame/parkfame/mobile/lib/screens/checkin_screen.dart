@@ -6,7 +6,12 @@ import 'package:provider/provider.dart';
 import '../app_state.dart';
 import '../theme.dart';
 import '../utils.dart';
+import '../widgets.dart';
 
+/// Check in, in three steps:
+///   1. choose Motorcycle or Car
+///   2. scan the number plate (scan once, scan again if it was not read well, then type it manually)
+///   3. owner name and phone (both optional)
 class CheckInScreen extends StatefulWidget {
   const CheckInScreen({super.key});
   @override
@@ -16,16 +21,21 @@ class CheckInScreen extends StatefulWidget {
 class _CheckInScreenState extends State<CheckInScreen> {
   final _picker = ImagePicker();
   final _plate = TextEditingController();
+  final _plateFocus = FocusNode();
   final _owner = TextEditingController();
   final _phone = TextEditingController();
 
+  /// A plate that was not read after this many scans is entered manually.
+  static const int _maxScans = 2;
+
   Uint8List? _photo;
   String? _detected; // what the scanner read (null = nothing found)
-  bool _manual = false; // true after "Scan failed - enter plate manually"
+  int _scans = 0; // how many photos were scanned for this vehicle
+  bool _manual = false; // true once the plate has to be typed (the scanner failed on every attempt)
   bool _scanning = false;
   bool _busy = false;
-  String _size = 'small';
-  String _type = 'standard';
+  String? _size; // 'motorcycle' or 'small' (car); nothing is chosen at first
+  bool _dayParking = false;
   bool _paid = true;
   DateTime? _backdate;
   String? _err;
@@ -33,6 +43,7 @@ class _CheckInScreenState extends State<CheckInScreen> {
   @override
   void dispose() {
     _plate.dispose();
+    _plateFocus.dispose();
     _owner.dispose();
     _phone.dispose();
     super.dispose();
@@ -52,6 +63,10 @@ class _CheckInScreenState extends State<CheckInScreen> {
   }
 
   Future<void> _takePhoto() async {
+    if (_size == null) {
+      setState(() => _err = 'Choose Motorcycle or Car first.');
+      return;
+    }
     setState(() => _err = null);
     XFile? x;
     try {
@@ -71,6 +86,7 @@ class _CheckInScreenState extends State<CheckInScreen> {
       _detected = null;
       _manual = false;
       _scanning = true;
+      _scans += 1;
       _plate.clear();
     });
     final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
@@ -83,16 +99,28 @@ class _CheckInScreenState extends State<CheckInScreen> {
         if (found != null) _plate.text = found;
       });
     } catch (_) {
-      // scanner failed: the attendant can enter the plate manually
+      // the scanner failed on this photo: it counts as a failed scan
     } finally {
       await recognizer.close();
-      if (mounted) setState(() => _scanning = false);
+      if (mounted) {
+        setState(() {
+          _scanning = false;
+          // scanned again and still not read well: the plate is entered manually
+          if (_detected == null && _scans >= _maxScans) _manual = true;
+        });
+        if (_manual) {
+          // wait for the field to become editable, then open the keyboard on it
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _plateFocus.requestFocus();
+          });
+        }
+      }
     }
   }
 
   Future<void> _pickBackdate() async {
     final now = DateTime.now();
-    final d = await showDatePicker(context: context, initialDate: now, firstDate: now.subtract(const Duration(days: 60)), lastDate: now);
+    final d = await showDatePicker(context: context, initialDate: now, firstDate: now.subtract(const Duration(days: 400)), lastDate: now);
     if (d == null || !mounted) return;
     final t = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(now));
     if (t == null) return;
@@ -105,12 +133,13 @@ class _CheckInScreenState extends State<CheckInScreen> {
     setState(() {
       _photo = null;
       _detected = null;
+      _scans = 0;
       _manual = false;
       _plate.clear();
       _owner.clear();
       _phone.clear();
-      _size = 'small';
-      _type = 'standard';
+      _size = null;
+      _dayParking = false;
       _paid = true;
       _backdate = null;
       _err = null;
@@ -120,12 +149,16 @@ class _CheckInScreenState extends State<CheckInScreen> {
   Future<void> _submit() async {
     final st = context.read<AppState>();
     final plate = normPlate(_plate.text);
+    if (_size == null) {
+      setState(() => _err = 'Choose Motorcycle or Car first.');
+      return;
+    }
     if (_photo == null) {
-      setState(() => _err = 'Take a photo of the number plate first.');
+      setState(() => _err = 'Scan the number plate first.');
       return;
     }
     if (plate.length < 3) {
-      setState(() => _err = 'Enter the number plate (at least 3 letters or digits).');
+      setState(() => _err = _manual ? 'Type the number plate (at least 3 letters or digits).' : 'The plate has not been read yet. Scan it again.');
       return;
     }
     final scanned = !_manual && _detected != null && plate == _detected;
@@ -136,14 +169,14 @@ class _CheckInScreenState extends State<CheckInScreen> {
     try {
       final sent = await st.submitCheckIn(
         plate: plate,
-        size: _size,
+        size: _size!,
         ownerName: _owner.text.trim(),
         ownerPhone: _phone.text.trim(),
         photo: _photo!,
         plateSource: scanned ? 'scan' : 'manual',
         detectedPlate: _detected,
         entryAt: _backdate,
-        parkingType: _type,
+        parkingType: _dayParking ? 'day' : 'standard',
         paid: _paid,
       );
       if (!mounted) return;
@@ -155,107 +188,171 @@ class _CheckInScreenState extends State<CheckInScreen> {
     if (mounted) setState(() => _busy = false);
   }
 
+  Widget _typeCard(String value, String label, IconData icon) {
+    final on = _size == value;
+    return Expanded(
+      child: GestureDetector(
+        onTap: _busy ? null : () => setState(() {
+              _size = value;
+              _err = null;
+            }),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(vertical: 20),
+          decoration: BoxDecoration(
+            color: on ? Brand.accent.withValues(alpha: .12) : Brand.surface,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: on ? Brand.accent : Brand.line, width: on ? 1.8 : 1.0),
+          ),
+          child: Column(children: [
+            Icon(icon, size: 36, color: on ? Brand.accent : Brand.muted),
+            const SizedBox(height: 8),
+            Text(label, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: on ? Brand.accent : Brand.text)),
+          ]),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = context.watch<AppState>();
     final plate = normPlate(_plate.text);
     final locked = _detected != null && !_manual; // a scanned plate cannot be edited
     final monthly = plate.length >= 3 && s.isMonthlyPlate(plate);
-    final fee = s.lot == null ? 0 : s.firstFee(_size, _type, plate);
+    final fee = s.lot == null ? 0 : s.firstFee(_size ?? 'small', _dayParking ? 'day' : 'standard', plate);
+    final chosen = _size != null;
+    final plateOk = _photo != null && plate.length >= 3;
 
     return SafeArea(
       child: ListView(padding: const EdgeInsets.all(16), children: [
-        const Text('Check in', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
-        const SizedBox(height: 14),
-        GestureDetector(
-          onTap: _busy ? null : _takePhoto,
-          child: Container(
-            height: 200,
-            decoration: BoxDecoration(color: Brand.surface, borderRadius: BorderRadius.circular(18)),
-            clipBehavior: Clip.antiAlias,
-            child: _photo == null
-                ? const Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                    Icon(Icons.add_a_photo_rounded, size: 46, color: Brand.accent),
-                    SizedBox(height: 10),
-                    Text('Tap to photograph the number plate', style: TextStyle(color: Brand.muted)),
-                  ])
-                : Stack(fit: StackFit.expand, children: [
-                    Image.memory(_photo!, fit: BoxFit.cover),
-                    if (_scanning) Container(color: Colors.black54, child: const Center(child: CircularProgressIndicator())),
-                  ]),
-          ),
-        ),
-        if (_photo != null) Align(alignment: Alignment.centerRight, child: TextButton.icon(onPressed: _busy ? null : _takePhoto, icon: const Icon(Icons.refresh_rounded), label: const Text('Retake photo'))),
+        const PfHeader('Check in', subtitle: 'Choose the vehicle, scan the number plate, then add the owner if you want to.'),
+
+        // ---- 1. vehicle -------------------------------------------------------------------------------------------
+        PfStep(1, 'Vehicle', done: chosen),
         const SizedBox(height: 10),
-        TextField(
-          controller: _plate,
-          readOnly: locked || _photo == null,
-          textCapitalization: TextCapitalization.characters,
-          onChanged: (_) => setState(() {}),
-          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: 1.5),
-          decoration: InputDecoration(
-            hintText: _photo == null ? 'Number plate (take the photo first)' : (_scanning ? 'Reading the plate...' : 'Number plate'),
-            prefixIcon: Icon(locked ? Icons.lock_outline_rounded : Icons.pin_rounded),
-          ),
-        ),
-        if (_photo != null && !_scanning) ...[
-          const SizedBox(height: 6),
-          if (_detected == null && !_manual)
-            const Text('The scanner could not read the plate.', style: TextStyle(color: Brand.warn, fontSize: 12))
-          else if (locked)
-            const Text('Plate read by the scanner. It cannot be edited.', style: TextStyle(color: Brand.ok, fontSize: 12)),
-          if (!_manual)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: () => setState(() => _manual = true),
-                icon: const Icon(Icons.edit_rounded, size: 18),
-                label: const Text('Scan failed - enter plate manually'),
+        Row(children: [
+          _typeCard('motorcycle', 'Motorcycle', Icons.two_wheeler_rounded),
+          const SizedBox(width: 10),
+          _typeCard('small', 'Car', Icons.directions_car_rounded),
+        ]),
+        const SizedBox(height: 22),
+
+        // ---- 2. number plate --------------------------------------------------------------------------------------
+        AnimatedOpacity(
+          duration: const Duration(milliseconds: 200),
+          opacity: chosen ? 1 : .4,
+          child: IgnorePointer(
+            ignoring: !chosen,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              PfStep(2, 'Number plate', hint: chosen ? null : 'Choose the vehicle first', done: plateOk),
+              const SizedBox(height: 10),
+              GestureDetector(
+                onTap: _busy || _scanning ? null : _takePhoto,
+                child: Container(
+                  height: 190,
+                  decoration: BoxDecoration(color: Brand.surface, borderRadius: BorderRadius.circular(18), border: Border.all(color: Brand.line)),
+                  clipBehavior: Clip.antiAlias,
+                  child: _photo == null
+                      ? const Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                          Icon(Icons.document_scanner_rounded, size: 44, color: Brand.accent),
+                          SizedBox(height: 10),
+                          Text('Tap to scan the number plate', style: TextStyle(color: Brand.muted)),
+                        ])
+                      : Stack(fit: StackFit.expand, children: [
+                          Image.memory(_photo!, fit: BoxFit.cover),
+                          if (_scanning)
+                            Container(
+                              color: Colors.black54,
+                              child: const Center(
+                                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                                  CircularProgressIndicator(),
+                                  SizedBox(height: 12),
+                                  Text('Reading the plate...', style: TextStyle(fontWeight: FontWeight.w700)),
+                                ]),
+                              ),
+                            ),
+                        ]),
+                ),
               ),
-            )
-          else
-            const Text('Manual entry. It will be flagged for the admin.', style: TextStyle(color: Brand.warn, fontSize: 12)),
-        ],
-        if (monthly) ...[
-          const SizedBox(height: 8),
-          const Text('Monthly payer: UGX 2,000 per night.', style: TextStyle(color: Brand.ok, fontWeight: FontWeight.w700)),
-        ],
-        const SizedBox(height: 16),
-        const Text('Vehicle', style: TextStyle(color: Brand.muted)),
-        const SizedBox(height: 6),
-        Wrap(spacing: 8, children: [
-          ChoiceChip(label: const Text('Car'), selected: _size == 'small', onSelected: (_) => setState(() => _size = 'small')),
-          ChoiceChip(label: const Text('Motorcycle'), selected: _size == 'motorcycle', onSelected: (_) => setState(() => _size = 'motorcycle')),
-        ]),
-        const SizedBox(height: 14),
-        const Text('Parking type', style: TextStyle(color: Brand.muted)),
-        const SizedBox(height: 6),
-        Wrap(spacing: 8, children: [
-          ChoiceChip(label: const Text('Standard'), selected: _type == 'standard', onSelected: (_) => setState(() => _type = 'standard')),
-          ChoiceChip(label: const Text('Day parking'), selected: _type == 'day', onSelected: (_) => setState(() => _type = 'day')),
-        ]),
-        const SizedBox(height: 14),
-        TextField(controller: _owner, textCapitalization: TextCapitalization.words, decoration: const InputDecoration(hintText: 'Owner name (optional)', prefixIcon: Icon(Icons.person_outline_rounded))),
-        const SizedBox(height: 10),
-        TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(hintText: 'Owner phone (optional)', prefixIcon: Icon(Icons.phone_outlined))),
-        const SizedBox(height: 10),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          value: _paid,
-          onChanged: (v) => setState(() => _paid = v),
-          title: Text('Customer paid ${money(fee)} now'),
-          subtitle: const Text('Switch off if they have not paid yet.', style: TextStyle(fontSize: 12)),
-        ),
-        if (s.isAdmin)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.history_toggle_off_rounded, color: Brand.accent),
-            title: Text(_backdate == null ? 'Back-date the entry (admin)' : 'Entered ${fmtDateTime(_backdate!)}'),
-            trailing: _backdate == null ? null : IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => setState(() => _backdate = null)),
-            onTap: _pickBackdate,
+              if (_photo != null && !_scanning)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton.icon(onPressed: _busy ? null : _takePhoto, icon: const Icon(Icons.refresh_rounded), label: const Text('Scan again')),
+                ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _plate,
+                focusNode: _plateFocus,
+                readOnly: !_manual, // only a manual entry can be typed; a scanned plate is locked
+                textCapitalization: TextCapitalization.characters,
+                onChanged: (_) => setState(() {}),
+                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: 1.5),
+                decoration: InputDecoration(
+                  hintText: _photo == null ? 'Number plate' : (_scanning ? 'Reading the plate...' : (_manual ? 'Type the number plate' : 'Number plate')),
+                  prefixIcon: Icon(_manual ? Icons.edit_rounded : (locked ? Icons.lock_outline_rounded : Icons.pin_rounded)),
+                ),
+              ),
+              if (_photo != null && !_scanning) ...[
+                const SizedBox(height: 8),
+                if (locked)
+                  const Text('Plate read by the scanner. It cannot be edited.', style: TextStyle(color: Brand.ok, fontSize: 12))
+                else if (_manual)
+                  const Text('The scanner could not read the plate after scanning again. Type it manually. It will be flagged for the admin.', style: TextStyle(color: Brand.warn, fontSize: 12))
+                else
+                  const Text('The plate was not read clearly. Scan it again.', style: TextStyle(color: Brand.warn, fontSize: 12)),
+              ],
+              if (monthly) ...[
+                const SizedBox(height: 8),
+                const Text('Monthly payer: UGX 2,000 per night.', style: TextStyle(color: Brand.ok, fontWeight: FontWeight.w700)),
+              ],
+              const SizedBox(height: 22),
+
+              // ---- 3. owner (optional) ----------------------------------------------------------------------------
+              const PfStep(3, 'Owner', hint: 'Name or phone, both optional'),
+              const SizedBox(height: 10),
+              TextField(controller: _owner, textCapitalization: TextCapitalization.words, decoration: const InputDecoration(hintText: 'Owner name (optional)', prefixIcon: Icon(Icons.person_outline_rounded))),
+              const SizedBox(height: 10),
+              TextField(controller: _phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(hintText: 'Owner phone (optional)', prefixIcon: Icon(Icons.phone_outlined))),
+              const SizedBox(height: 16),
+
+              // ---- payment ----------------------------------------------------------------------------------------
+              PfCard(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                child: Column(children: [
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: _paid,
+                    onChanged: (v) => setState(() => _paid = v),
+                    title: Text('Customer paid ${money(fee)} now', style: const TextStyle(fontWeight: FontWeight.w700)),
+                    subtitle: Text(_dayParking ? 'Day parking: flat fee.' : 'Counting starts now. 1 day = 18 hours. Switch off if they have not paid yet.', style: const TextStyle(fontSize: 12)),
+                  ),
+                  const Divider(height: 1),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: _dayParking,
+                    onChanged: (v) => setState(() => _dayParking = v),
+                    title: const Text('Day parking', style: TextStyle(fontWeight: FontWeight.w700)),
+                    subtitle: const Text('Flat UGX 1,000 instead of the 18-hour day.', style: TextStyle(fontSize: 12)),
+                  ),
+                  if (s.isAdmin) ...[
+                    const Divider(height: 1),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.history_toggle_off_rounded, color: Brand.accent),
+                      title: Text(_backdate == null ? 'Back-date the entry' : 'Entered ${fmtDateTime(_backdate!)}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                      subtitle: const Text('For a vehicle that was parked before the app was in use.', style: TextStyle(fontSize: 12)),
+                      trailing: _backdate == null ? null : IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => setState(() => _backdate = null)),
+                      onTap: _pickBackdate,
+                    ),
+                  ],
+                ]),
+              ),
+            ]),
           ),
+        ),
         if (_err != null) ...[
-          const SizedBox(height: 8),
+          const SizedBox(height: 12),
           Text(_err!, style: const TextStyle(color: Brand.danger)),
         ],
         const SizedBox(height: 16),
