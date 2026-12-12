@@ -13,9 +13,9 @@ const r = Router();
 const sizeRate = z.object({ label: z.string().min(1).max(40), ratePerBlock: z.number().min(0) });
 const ratesSchema = z.object({
   currency: z.literal('UGX').default('UGX'),
-  blockHours: z.number().int().min(1).max(168),
-  graceMinutes: z.number().int().min(0).max(240),
-  overstayHours: z.number().min(0).max(72).default(6),
+  blockHours: z.number().int().min(1).max(168).default(18), // fixed by the server: a day is 18 hours
+  graceMinutes: z.number().int().min(0).max(240).default(0), // fixed by the server: no grace period
+  overstayHours: z.number().min(0).max(72).default(0),
   bikeLongStayDays: z.number().int().min(0).max(365).default(7),
   bikeLongStayBlockHours: z.number().int().min(1).max(168).default(24),
   sizes: z.object({ motorcycle: sizeRate, small: sizeRate }),
@@ -193,19 +193,23 @@ r.get('/stats', requireAdmin, asyncH(async (req, res) => {
   const DAY = 86400_000;
   const dayStart = Math.floor((Date.now() + off) / DAY) * DAY - off;
   const weekStart = dayStart - 6 * DAY;
-  const lotId = req.query.lotId as string | undefined;
+  const lotId = (req.query.lotId as string | undefined) || undefined;
   const scope = lotScope(req.user!);
   if (lotId && !canAccessLot(req.user!, lotId)) throw new HttpError(403, 'You do not manage that parking lot');
   const inScope = (id: string) => !scope || scope.includes(id);
   const keep = (d: { lot_id: string }) => (!lotId || d.lot_id === lotId) && inScope(d.lot_id);
+  // Demand = how many vehicles were recorded over a period (back-dated vehicles are counted on the date they entered)
+  const demandDays = Math.min(365, Math.max(1, Math.round(Number(req.query.days ?? 30)) || 30));
 
-  const out = await cached(`stats|${scope ? scope.join(',') : '*'}|${lotId ?? ''}`, 30 * 60_000, async () => {
-    const [lotsAll, parkedAll, exitedAll, entriesAll, paymentsAll] = await Promise.all([
+  const out = await cached(`stats|${scope ? scope.join(',') : '*'}|${lotId ?? ''}|${demandDays}`, 30 * 60_000, async () => {
+    const demandStart = dayStart - (demandDays - 1) * DAY;
+    const [lotsAll, parkedAll, exitedAll, entriesAll, paymentsAll, demandAll] = await Promise.all([
       rows('select id, name, capacity, day_start from lots'),
       rows(`select lot_id from sessions where status = 'parked'`),
       rows(`select lot_id, entry_at, day_start, exit_at, amount, paid_amount, checked_out_by from sessions where exit_at >= $1`, [new Date(weekStart)]),
       rows('select lot_id, plate_source from sessions where entry_at >= $1', [new Date(dayStart)]),
       rows('select * from payments where at >= $1', [new Date(weekStart)]),
+      rows('select lot_id, size, backdated, entry_at from sessions where entry_at >= $1', [new Date(demandStart)]),
     ]);
     const parked = parkedAll.filter(keep);
     const lotDocs = lotsAll.filter((l) => inScope(l.id));
@@ -232,6 +236,29 @@ r.get('/stats', requireAdmin, asyncH(async (req, res) => {
       const inDay = cash.filter((c) => c.day >= start && c.day < start + DAY);
       return { date: new Date(start + off).toISOString().slice(0, 10), revenue: inDay.reduce((s, c) => s + c.amount, 0), count: inDay.length };
     });
+
+    // Demand: vehicles per day (or per week for long periods), split into cars and motorcycles
+    const demand = demandAll.filter(keep);
+    const bucketDays = demandDays <= 31 ? 1 : 7;
+    const bucketCount = Math.ceil(demandDays / bucketDays);
+    const demandSeries = Array.from({ length: bucketCount }, (_, i) => ({
+      date: new Date(demandStart + i * bucketDays * DAY + off).toISOString().slice(0, 10), cars: 0, motorcycles: 0,
+    }));
+    for (const x of demand) {
+      const i = Math.min(bucketCount - 1, Math.max(0, Math.floor(((x.entry_at as Date).getTime() - demandStart) / (bucketDays * DAY))));
+      if (x.size === 'motorcycle') demandSeries[i].motorcycles += 1; else demandSeries[i].cars += 1;
+    }
+    const demandCars = demand.filter((x) => x.size !== 'motorcycle').length;
+    const demandOut = {
+      days: demandDays,
+      bucketDays,
+      total: demand.length,
+      cars: demandCars,
+      motorcycles: demand.length - demandCars,
+      backdated: demand.filter((x) => x.backdated === true).length,
+      perDay: Math.round((demand.length / demandDays) * 10) / 10,
+      series: demandSeries,
+    };
     const checkOutsToday = exited.filter((d) => (d.exit_at as Date).getTime() >= dayStart).length;
 
     // "Today" = the latest 18-hour day of each lot (it stays until the next vehicle starts a new day)
@@ -258,6 +285,7 @@ r.get('/stats', requireAdmin, asyncH(async (req, res) => {
       revenueToday,
       revenue7d: series.reduce((s, d) => s + d.revenue, 0),
       series,
+      demand: demandOut,
       occupancy: lotDocs.map((l) => ({
         lotId: l.id, name: l.name, capacity: l.capacity,
         parked: parkedAll.filter((d) => d.lot_id === l.id).length,
@@ -271,10 +299,14 @@ r.get('/stats', requireAdmin, asyncH(async (req, res) => {
 r.get('/activity', requireAdmin, asyncH(async (req, res) => {
   const limit = Math.min(Number(req.query.limit ?? 50), 200);
   const scope = lotScope(req.user!);
-  // Lot admins only see their own lots' events.
-  const list = scope
-    ? await rows('select * from activity where lot_id = any($1::text[]) order by at desc limit $2', [scope, limit])
-    : await rows('select * from activity order by at desc limit $1', [limit]);
+  const lotId = (req.query.lotId as string | undefined) || undefined;
+  if (lotId && !canAccessLot(req.user!, lotId)) throw new HttpError(403, 'You do not manage that parking lot');
+  // The super admin sees every lot's events (or one lot when a lot is chosen). A lot admin only ever sees their own lots.
+  const where: string[] = []; const p: unknown[] = [];
+  if (lotId) { p.push(lotId); where.push(`lot_id = $${p.length}`); }
+  else if (scope) { p.push(scope); where.push(`lot_id = any($${p.length}::text[])`); }
+  p.push(limit);
+  const list = await rows(`select * from activity ${where.length ? 'where ' + where.join(' and ') : ''} order by at desc limit $${p.length}`, p);
   res.json(list.map(activityDto));
 }));
 
