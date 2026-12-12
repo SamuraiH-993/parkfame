@@ -119,9 +119,9 @@ class PfStat extends StatelessWidget {
     return PfCard(
       padding: const EdgeInsets.all(12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(label, style: const TextStyle(color: Brand.muted, fontSize: 11, fontWeight: FontWeight.w600)),
+        Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.muted, fontSize: 11, fontWeight: FontWeight.w600)),
         const SizedBox(height: 4),
-        FittedBox(fit: BoxFit.scaleDown, child: Text(value, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: color))),
+        FittedBox(fit: BoxFit.scaleDown, child: Text(value, maxLines: 1, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: color))),
       ]),
     );
   }
