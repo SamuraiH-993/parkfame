@@ -3,10 +3,40 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0B1730" />
     <title>ParkFame Admin</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%2300D1A0'/%3E%3Cpath d='M24 47V17h10a9 9 0 0 1 0 18H24' fill='none' stroke='%230B1730' stroke-width='7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+    <style>
+      /* Shown instantly, before any script loads. The app's own splash screen looks the same, so there is no flash. */
+      html, body { margin: 0; background: #0B1730; }
+      .boot { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+        background: radial-gradient(900px 500px at 50% 35%, #16305A 0%, #0B1730 70%); font-family: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+      .boot .mark { width: 84px; height: 84px; border-radius: 26px; background: #00D1A0; display: grid; place-items: center;
+        box-shadow: 0 18px 50px rgba(0, 209, 160, .35); animation: bootPop .9s cubic-bezier(.2, .9, .3, 1.2) both; }
+      .boot .word { color: #fff; font-size: 36px; letter-spacing: -1px; font-weight: 500; animation: bootFade .8s .2s both; }
+      .boot .word b { color: #00D1A0; font-weight: 900; }
+      .boot .tag { color: #8DA0C0; font-size: 14px; margin-top: -10px; animation: bootFade .8s .35s both; }
+      .boot .bar { width: 120px; height: 3px; border-radius: 3px; background: rgba(141, 160, 192, .2); overflow: hidden; animation: bootFade .8s .5s both; }
+      .boot .bar i { display: block; height: 100%; width: 40%; border-radius: 3px; background: #00D1A0; animation: bootSlide 1.2s ease-in-out infinite; }
+      @keyframes bootPop { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: scale(1); } }
+      @keyframes bootFade { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+      @keyframes bootSlide { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="boot">
+        <div class="mark">
+          <svg width="46" height="46" viewBox="0 0 64 64" fill="none" stroke="#0B1730" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><path d="M24 47V17h10a9 9 0 0 1 0 18H24" /></svg>
+        </div>
+        <div class="word">Park<b>Fame</b></div>
+        <div class="tag">Smart parking, simplified</div>
+        <div class="bar"><i></i></div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
