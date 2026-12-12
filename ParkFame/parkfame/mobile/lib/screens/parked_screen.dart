@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../app_state.dart';
 import '../theme.dart';
 import '../utils.dart';
+import '../widgets.dart';
 import 'session_sheet.dart';
 
 class ParkedScreen extends StatefulWidget {
@@ -22,14 +23,13 @@ class _ParkedScreenState extends State<ParkedScreen> {
       child: RefreshIndicator(
         onRefresh: s.refresh,
         child: ListView(padding: const EdgeInsets.all(16), children: [
-          Text(s.lot?.name ?? 'Parked', style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 12),
+          PfHeader(s.lot?.name ?? 'Parked', subtitle: s.isAdmin ? '${s.roleLabel}${s.allLots.length > 1 ? ' - ${s.allLots.length} parking lots' : ''}' : null),
           Row(children: [
-            Expanded(child: _stat('Parked', '${s.parkedScreen.length}')),
+            Expanded(child: PfStat('Parked', '${s.parkedScreen.length}')),
             const SizedBox(width: 10),
-            Expanded(child: _stat('Cash today', money(s.collectedToday))),
+            Expanded(child: PfStat('Cash today', money(s.collectedToday), color: Brand.accent)),
             const SizedBox(width: 10),
-            Expanded(child: _stat('Left today', '${s.checkOutsToday}')),
+            Expanded(child: PfStat('Left today', '${s.checkOutsToday}')),
           ]),
           const SizedBox(height: 14),
           TextField(
@@ -43,21 +43,11 @@ class _ParkedScreenState extends State<ParkedScreen> {
           ],
           const SizedBox(height: 14),
           if (list.isEmpty)
-            const Padding(padding: EdgeInsets.only(top: 50), child: Center(child: Text('No vehicles parked.', style: TextStyle(color: Brand.muted))))
+            const PfEmpty(Icons.local_parking_rounded, 'No vehicles parked.')
           else
             for (final x in list) SessionTile(s: x),
         ]),
       ),
     );
   }
-
-  Widget _stat(String k, String v) => Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(color: Brand.surface, borderRadius: BorderRadius.circular(14)),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(k, style: const TextStyle(color: Brand.muted, fontSize: 11)),
-          const SizedBox(height: 4),
-          FittedBox(fit: BoxFit.scaleDown, child: Text(v, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
-        ]),
-      );
 }
