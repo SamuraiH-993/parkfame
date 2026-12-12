@@ -7,7 +7,7 @@ import { RateConfig, VEHICLE_SIZES, PARKING_TYPES, AppUser, ParkingType, Vehicle
 import { cached, clearCache } from '../lib/cache';
 import { resolveDayStart } from '../lib/days';
 import { addActivity, asyncH, HttpError, isMonthlyPlate, logAdmin, normalizePlate, serialize, sessionDto } from '../lib/util';
-import { canAccessLot, lotScope, requireSuperAdmin } from '../middleware';
+import { canAccessLot, lotScope, requireAdmin, requireSuperAdmin } from '../middleware';
 
 const r = Router();
 
@@ -32,7 +32,10 @@ const MAX_BACKDATE_DAYS = 400;
 
 /** Fee for the whole stay up to `endMs` (monthly cars: UGX 2,000 per night). `s` is a `sessions` row. */
 const feeOf = (s: any, endMs: number) =>
-  stayFee((s.entry_at as Date).getTime(), endMs, s.size, s.rates as RateConfig, s.parking_type ?? 'standard', s.monthly === true);
+  // a vehicle that already left keeps the final fee that was worked out at check-out
+  s.status === 'exited' && s.amount != null
+    ? { minutes: s.minutes ?? 0, blocks: s.blocks ?? 0, amount: s.amount as number }
+    : stayFee((s.entry_at as Date).getTime(), endMs, s.size, s.rates as RateConfig, s.parking_type ?? 'standard', s.monthly === true);
 
 /** Cash received so far. Records from before payment moved to check-in: a finished stay counts as paid. */
 const paidOf = (s: any): number => s.paid_amount ?? (s.status === 'exited' ? (s.amount ?? 0) : 0);
@@ -174,6 +177,60 @@ r.post('/check-in', asyncH(async (req, res) => {
     throw e;
   }
   res.status(201).json(sessionDto((await row('select * from sessions where id = $1', [id]))!, true));
+}));
+
+// ---- back-dating: an admin records a vehicle that was already parked before the app was in use -------------------
+// Lot admins can only do this for their own lots. No photo is needed (the vehicle may have been there for a long time).
+r.post('/backdate', requireAdmin, asyncH(async (req, res) => {
+  const b = z.object({
+    lotId: z.string().min(1),
+    plate: z.string().min(3).max(24),
+    size: z.enum(VEHICLE_SIZES as [VehicleSize, ...VehicleSize[]]),
+    entryAt: z.string().datetime(),
+    ownerName: z.string().max(80).optional(),
+    ownerPhone: z.string().max(20).optional(),
+    settled: z.boolean().default(true), // true = the time before today is already paid, so nothing is owing for it
+  }).parse(req.body);
+  const u = req.user!;
+  assertAccess(u, b.lotId);
+  const lot = await row('select * from lots where id = $1', [b.lotId]);
+  if (!lot) throw new HttpError(404, 'Parking lot not found');
+  const plate = normalizePlate(b.plate);
+  if (plate.length < 3 || plate.length > 20) throw new HttpError(400, 'Number plate must be 3 to 20 letters/digits');
+  const nowMs = Date.now();
+  const t = new Date(b.entryAt).getTime();
+  if (t > nowMs) throw new HttpError(400, 'Entry time cannot be in the future');
+  if (t < nowMs - MAX_BACKDATE_DAYS * 86400_000) throw new HttpError(400, `Entry time cannot be more than ${MAX_BACKDATE_DAYS} days ago`);
+  const parked = await rows(`select plate from sessions where lot_id = $1 and status = 'parked'`, [b.lotId]);
+  if (parked.some((d) => d.plate === plate)) throw new HttpError(409, `${plate} is already parked in this lot`);
+
+  const entryAt = new Date(t);
+  const monthly = await isMonthlyPlate(b.lotId, plate, nowMs);
+  const owedSoFar = stayFee(t, nowMs, b.size, lot.rates as RateConfig, 'standard', monthly).amount;
+  const paidNow = b.settled ? owedSoFar : 0;
+  const by = { uid: u.uid, name: u.name };
+  // recorded as "paid before the app" only on the vehicle itself: it is NOT added to the cash totals
+  const payments = b.settled ? [{ amount: owedSoFar, at: new Date(nowMs).toISOString(), by, note: 'before-app' }] : [];
+  const dayStart = await resolveDayStart(b.lotId, t);
+  const id = randomUUID();
+  const sizeLabel = lot.rates?.sizes?.[b.size]?.label ?? b.size;
+  const message = `${u.name} back-dated ${plate} (${sizeLabel}) [BACK-DATED: parked since ${entryAt.toISOString()}]${b.settled ? ' [PAID UP TO TODAY]' : ' [NOT PAID]'}`;
+
+  await tx(async (c) => {
+    await c.query(
+      `insert into sessions (id, lot_id, lot_name, plate, size, parking_type, status, monthly, paid_amount, payments, day_start,
+         plate_source, detected_plate, owner_name, owner_phone, entry_at, backdated, synced_late, recorded_at, rates, checked_in_by)
+       values ($1,$2,$3,$4,$5,'standard','parked',$6,$7,$8::jsonb,$9,'manual',null,$10,$11,$12,true,false,$13,$14::jsonb,$15::jsonb)`,
+      [id, b.lotId, lot.name, plate, b.size, monthly, paidNow, json(payments), dayStart,
+        b.ownerName || null, b.ownerPhone || null, entryAt, new Date(nowMs), json(applyFixedRates(lot.rates)), json(by)],
+    );
+    await addActivity({
+      type: 'CHECK_IN', message, flagged: true, sessionId: id, plate,
+      userId: u.uid, userName: u.name, lotId: b.lotId, lotName: lot.name, at: new Date(nowMs),
+    }, c);
+  });
+  clearCache();
+  res.status(201).json(sessionDto((await row('select * from sessions where id = $1', [id]))!, false));
 }));
 
 // ---- main admin: edit / delete any vehicle record -------------------------
