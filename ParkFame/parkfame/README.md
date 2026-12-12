@@ -12,7 +12,9 @@ Everything below is done in web dashboards. You never run the app on a developme
 - The dashboard shows **cash to hand over per attendant today**, plus a count of manual plate entries. Compare these with the cash handed in.
 - Attendants cannot delete or edit records.
 
-**Fee rule (cash, UGX):** every started block is charged again. With 12-hour blocks and a small-car rate of 5,000: 0–12h = 5,000 · 12–24h = 10,000 · 24–36h = 15,000. There is a configurable free grace period (default 10 minutes).
+**Fee rule (cash, UGX):** a vehicle's day starts the moment it is checked in and lasts 18 hours; every started 18 hours is charged again. Motorcycle 1,000 and car 2,000 per day: 0–18h = 1 day, 18h–36h = 2 days, and so on. After 30 days the days become 24 hours. There is no grace period.
+
+**Who sees what:** the **super admin** (the account that created the app) sees every parking lot and all activity. A **lot admin** is created by the super admin (Staff → Role → Lot admin) and only sees the vehicles, activity, staff and cash of the lots they were given. A lot admin can back-date vehicles (Vehicles → Back-date a vehicle) for their own lots.
 
 ## What is in the project
 ```
@@ -60,8 +62,7 @@ Create a **private** repo and upload the **contents** of this folder so the repo
 
 ## STEP 4 — Configure the parking lot (admin panel)
 1. **Lots & Rates:**
-   - Set the lot name, address and capacity.
-   - Set the billing block (12 hours), the grace minutes and the UGX rate for each vehicle size. The price preview shows what a car pays after 1, 12, 13, 24 or 36 hours. Click **Save**.
+   - Set the lot name, address and capacity. The tariff is fixed (motorcycle 1,000 / car 2,000 per 18-hour day, no grace period). Click **Save**.
 2. **Attendants → Add attendant:** enter name, email, a temporary password (8+ characters) and the lot. Give the credentials to the attendant.
 
 ## STEP 5 — Build the Android app in the cloud
@@ -84,7 +85,7 @@ Create a **private** repo and upload the **contents** of this folder so the repo
 3. Test a failed scan: photograph something with no plate. The app offers **Scan failed – enter plate manually**. After you use it, the admin shows a **MANUAL** badge and a "Manual plate entries today" count.
 4. Open the parked car in the app → **Collect … & check out.** The amount shown matches the rate card.
    - Admin → **Dashboard:** cash collected today and the per-attendant total are updated.
-5. In **Lots & Rates**, temporarily set the grace to 0 and the block to 1 hour to see charges step up quickly. Set them back after testing.
+5. Check in a vehicle and open it in the admin **Vehicles** page: the fee is one day (18 hours) from the moment of check-in, and a second day is only charged after 18 hours (24-hour days after 30 days).
 
 ## Troubleshooting
 | Symptom | Fix |
