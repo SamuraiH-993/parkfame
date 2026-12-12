@@ -1,18 +1,26 @@
 import { RateConfig, ParkingType, VehicleSize } from './types';
 
-/** Fixed tariff (UGX per block): bike 1,000 and car 2,000. */
+/** Fixed tariff (UGX per day): motorcycle 1,000 and car 2,000. */
 export const FIXED_RATES: Record<VehicleSize, number> = { motorcycle: 1000, small: 2000 };
 export const DAY_PARKING_FLAT = 1000;
+/**
+ * A vehicle's "day" starts the moment it is checked in and lasts 18 hours. After 18 hours a new day starts for that
+ * vehicle and the rate is charged again. There is no grace period: the first day is due from the first minute.
+ */
+export const DAY_HOURS = 18;
+export const DAY_MINUTES = DAY_HOURS * 60;
+/** For the first 30 days every day is 18 hours. After 30 days the days become 24 hours. */
 export const LONG_STAY_DAYS = 30;
+export const LONG_STAY_MINUTES = LONG_STAY_DAYS * 1440;
 /** A monthly car pays this much for every night (every started 24 hours). */
 export const MONTHLY_NIGHT_RATE = 2000;
 
 export function defaultRates(): RateConfig {
   return {
     currency: 'UGX',
-    blockHours: 12,
-    graceMinutes: 10,
-    overstayHours: 6,
+    blockHours: DAY_HOURS,
+    graceMinutes: 0,
+    overstayHours: 0,
     bikeLongStayDays: 7,
     bikeLongStayBlockHours: 24,
     sizes: {
@@ -22,12 +30,15 @@ export function defaultRates(): RateConfig {
   };
 }
 
-/** Returns the rates with the fixed tariff forced in, whatever older rates were stored. */
+/** Returns the rates with the fixed tariff forced in (18-hour days, no grace), whatever older rates were stored. */
 export function applyFixedRates(rates: any): RateConfig {
   const d = defaultRates();
   return {
     ...d,
     ...rates,
+    blockHours: DAY_HOURS,
+    graceMinutes: 0,
+    overstayHours: 0,
     sizes: {
       motorcycle: { label: rates?.sizes?.motorcycle?.label ?? d.sizes.motorcycle.label, ratePerBlock: FIXED_RATES.motorcycle },
       small: { label: rates?.sizes?.small?.label ?? d.sizes.small.label, ratePerBlock: FIXED_RATES.small },
@@ -35,26 +46,25 @@ export function applyFixedRates(rates: any): RateConfig {
   };
 }
 
-/** Grace, 6h late-pickup window after each block, 24h blocks after 30 days, flat day parking. */
-export function calcFee(entryMs: number, exitMs: number, size: VehicleSize, cfg: RateConfig, parkingType: ParkingType = 'standard') {
+/**
+ * Fee for a stay: one rate for every started 18-hour day, counted from the moment of check-in (no grace period).
+ * 0-18h = 1 day, 18h 1min-36h = 2 days, and so on. After 30 days every further day is 24 hours.
+ * Flat day parking is a single flat fee.
+ * `cfg` is kept so older callers still compile; the day length is fixed and does not depend on stored rates.
+ */
+export function calcFee(entryMs: number, exitMs: number, size: VehicleSize, _cfg: RateConfig, parkingType: ParkingType = 'standard') {
   const minutes = Math.max(0, Math.ceil((exitMs - entryMs) / 60000));
   if (parkingType === 'day') return { minutes, blocks: 1, amount: DAY_PARKING_FLAT };
-  if (minutes <= cfg.graceMinutes) return { minutes, blocks: 0, amount: 0 };
   const rate = FIXED_RATES[size] ?? FIXED_RATES.small; // older records of other vehicle types bill as a car
-  const blockMin = (cfg.blockHours || 12) * 60;
-  const windowMin = Math.round((cfg.overstayHours ?? 6) * 60);
-  const longMin = 24 * 60;
-  const stdBlocks = 1 + Math.max(0, Math.ceil((minutes - windowMin) / blockMin) - 1);
-  const stdMax = Math.ceil((LONG_STAY_DAYS * 1440) / blockMin);
-  const paidUntil = stdMax * blockMin;
-  const longBlocks = minutes > paidUntil + windowMin ? Math.ceil((minutes - paidUntil - windowMin) / longMin) : 0;
-  const blocks = Math.min(stdBlocks, stdMax) + longBlocks;
+  const shortDays = Math.min(Math.max(1, Math.ceil(minutes / DAY_MINUTES)), LONG_STAY_MINUTES / DAY_MINUTES); // 18-hour days
+  const longDays = minutes > LONG_STAY_MINUTES ? Math.ceil((minutes - LONG_STAY_MINUTES) / 1440) : 0; // 24-hour days after 30 days
+  const blocks = shortDays + longDays;
   return { minutes, blocks, amount: blocks * rate };
 }
 
 /**
- * Fee for a whole stay. Customers pay when they check in, so the first block is always due:
- * no free grace and never less than one block. Monthly cars: UGX 2,000 per night.
+ * Fee for a whole stay. The first day is always due from the moment of check-in (never less than one day).
+ * Monthly cars: UGX 2,000 per night.
  */
 export function stayFee(entryMs: number, endMs: number, size: VehicleSize, cfg: RateConfig,
   parkingType: ParkingType = 'standard', monthly = false) {
@@ -64,5 +74,5 @@ export function stayFee(entryMs: number, endMs: number, size: VehicleSize, cfg: 
     const nights = Math.max(1, Math.ceil(minutes / 1440));
     return { minutes, blocks: nights, amount: nights * MONTHLY_NIGHT_RATE };
   }
-  return calcFee(entryMs, end, size, { ...cfg, graceMinutes: 0 }, parkingType);
+  return calcFee(entryMs, end, size, cfg, parkingType);
 }
