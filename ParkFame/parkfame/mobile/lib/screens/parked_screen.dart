@@ -24,10 +24,24 @@ class _ParkedScreenState extends State<ParkedScreen> {
         onRefresh: s.refresh,
         child: ListView(padding: const EdgeInsets.all(16), children: [
           PfHeader(s.lot?.name ?? 'Parked', subtitle: s.isAdmin ? '${s.roleLabel}${s.allLots.length > 1 ? ' - ${s.allLots.length} parking lots' : ''}' : null),
+          // Cash today: one wide card on top; the figure shrinks to fit if it grows (e.g. UGX 100,000,000)
+          PfCard(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+            color: Brand.accent.withValues(alpha: .1),
+            borderColor: Brand.accent.withValues(alpha: .35),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Cash today', style: TextStyle(color: Brand.muted, fontSize: 13, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 6),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(money(s.collectedToday), maxLines: 1, style: const TextStyle(fontSize: 34, fontWeight: FontWeight.w900, letterSpacing: -.5, color: Brand.accent)),
+              ),
+            ]),
+          ),
+          const SizedBox(height: 10),
           Row(children: [
             Expanded(child: PfStat('Parked', '${s.parkedScreen.length}')),
-            const SizedBox(width: 10),
-            Expanded(child: PfStat('Cash today', money(s.collectedToday), color: Brand.accent)),
             const SizedBox(width: 10),
             Expanded(child: PfStat('Left today', '${s.checkOutsToday}')),
           ]),
