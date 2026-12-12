@@ -59,7 +59,7 @@ class AccountScreen extends StatelessWidget {
         const SizedBox(height: 14),
         if (s.isAdmin && s.allLots.length > 1) _lotPicker(s) else _tile(Icons.place_rounded, 'Parking lot', s.lot?.name ?? '-'),
         _tile(Icons.badge_rounded, 'Role', s.roleLabel),
-        _tile(Icons.timer_rounded, 'Billing', '18 hours = 1 day (24 hours after 30 days)'),
+        _tile(Icons.timer_rounded, 'Billing', '18 hours a day (24 hours after 30 days)'),
         const SizedBox(height: 16),
         OutlinedButton.icon(
           onPressed: () => confirmSignOut(context),
@@ -100,6 +100,12 @@ class AccountScreen extends StatelessWidget {
 
   Widget _tile(IconData i, String k, String v) => PfCard(
         margin: const EdgeInsets.only(bottom: 10),
-        child: Row(children: [Icon(i, color: Brand.accent), const SizedBox(width: 14), Text(k, style: const TextStyle(color: Brand.muted)), const Spacer(), Text(v, style: const TextStyle(fontWeight: FontWeight.w700))]),
+        child: Row(children: [
+          Icon(i, color: Brand.accent),
+          const SizedBox(width: 14),
+          Text(k, style: const TextStyle(color: Brand.muted)),
+          const SizedBox(width: 16),
+          Expanded(child: Text(v, textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.w700))),
+        ]),
       );
 }
