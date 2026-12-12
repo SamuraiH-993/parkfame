@@ -67,6 +67,8 @@ class AppState extends ChangeNotifier {
   String get email => (me?['email'] ?? '') as String;
   String get role => (me?['role'] ?? '') as String;
   bool get isAdmin => role == 'admin'; // admin accounts can also work as attendants, and are the only ones who can back-date
+  /// Same role names as the admin panel: the super admin (the owner) sees every parking lot, a lot admin only their own.
+  String get roleLabel => role == 'admin' ? (me?['lotIds'] is List ? 'Lot admin' : 'Super admin') : 'Attendant';
   int get pendingCount => pending.length;
   List<String> get rejected => rejectedMsgs.values.toList();
 
