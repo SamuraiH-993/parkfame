@@ -38,7 +38,7 @@ class SessionTile extends StatelessWidget {
               const SizedBox(width: 12),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(s.plate, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, letterSpacing: .5)),
+                  Text(s.plate, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, letterSpacing: .5)),
                   const SizedBox(height: 3),
                   Text(
                     s.status == 'exited' && s.exitAt != null ? 'In ${fmtDateTime(s.entryAt)}  -  Out ${fmtDateTime(s.exitAt!)}' : 'In ${fmtDateTime(s.entryAt)}',
@@ -57,13 +57,25 @@ class SessionTile extends StatelessWidget {
                 ]),
               ),
               const SizedBox(width: 8),
-              Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                Text(money(fee), style: const TextStyle(fontWeight: FontWeight.w800)),
-                const SizedBox(height: 2),
-                owing > 0
-                    ? Text('owes ${money(owing)}', style: const TextStyle(color: Brand.danger, fontSize: 12, fontWeight: FontWeight.w700))
-                    : const Text('paid', style: TextStyle(color: Brand.ok, fontSize: 12, fontWeight: FontWeight.w700)),
-              ]),
+              // amounts shrink to fit (up to 150 wide) instead of overflowing when they grow, e.g. UGX 100,000
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 150),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Text(money(fee), maxLines: 1, style: const TextStyle(fontWeight: FontWeight.w800)),
+                  ),
+                  const SizedBox(height: 2),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: owing > 0
+                        ? Text('owes ${money(owing)}', maxLines: 1, style: const TextStyle(color: Brand.danger, fontSize: 12, fontWeight: FontWeight.w700))
+                        : const Text('paid', maxLines: 1, style: TextStyle(color: Brand.ok, fontSize: 12, fontWeight: FontWeight.w700)),
+                  ),
+                ]),
+              ),
             ]),
           ),
         ),
