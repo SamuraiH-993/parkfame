@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../app_state.dart';
-import '../theme.dart';
 import '../utils.dart';
+import '../widgets.dart';
 import 'session_sheet.dart';
 
 class HistoryScreen extends StatefulWidget {
@@ -22,10 +22,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
       child: RefreshIndicator(
         onRefresh: s.refresh,
         child: ListView(padding: const EdgeInsets.all(16), children: [
-          const Text('History', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 4),
-          const Text('Vehicles that left in the last 2 days.', style: TextStyle(color: Brand.muted, fontSize: 12)),
-          const SizedBox(height: 12),
+          const PfHeader('History', subtitle: 'Vehicles that left in the last 2 days.'),
           TextField(
             onChanged: (v) => setState(() => _q = v),
             textCapitalization: TextCapitalization.characters,
@@ -33,7 +30,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
           ),
           const SizedBox(height: 14),
           if (list.isEmpty)
-            const Padding(padding: EdgeInsets.only(top: 50), child: Center(child: Text('Nothing here yet.', style: TextStyle(color: Brand.muted))))
+            const PfEmpty(Icons.history_rounded, 'Nothing here yet.')
           else
             for (final x in list) SessionTile(s: x),
         ]),
