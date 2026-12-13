@@ -63,7 +63,11 @@ class SessionTile extends StatelessWidget {
               const SizedBox(width: 12),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(s.plate, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, letterSpacing: .5)),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(s.plate, maxLines: 1, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, letterSpacing: .5)),
+                  ),
                   const SizedBox(height: 3),
                   Text(
                     s.status == 'exited' && s.exitAt != null ? 'In ${fmtDateTime(s.entryAt)}  -  Out ${fmtDateTime(s.exitAt!)}' : 'In ${fmtDateTime(s.entryAt)}',
@@ -248,7 +252,13 @@ class _SessionSheetState extends State<SessionSheet> {
         Row(children: [
           PfVehicleBadge(s.size, box: 52),
           const SizedBox(width: 14),
-          Expanded(child: Text(s.plate, style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w900, letterSpacing: 1))),
+          Expanded(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(s.plate, maxLines: 1, style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w900, letterSpacing: 1)),
+            ),
+          ),
         ]),
         const SizedBox(height: 10),
         Wrap(spacing: 6, runSpacing: 4, children: [
