@@ -83,10 +83,15 @@ class _MonthlyScreenState extends State<MonthlyScreen> {
     final canNext = _month.isBefore(_thisMonth());
     return Scaffold(
       appBar: AppBar(),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _add,
+        icon: const Icon(Icons.add_rounded),
+        label: const Text('Add monthly vehicle'),
+      ),
       body: SafeArea(
         child: RefreshIndicator(
           onRefresh: _load,
-          child: ListView(padding: const EdgeInsets.all(16), children: [
+          child: ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 90), children: [
             const PfHeader('Monthly vehicles', subtitle: 'Billed UGX 2,000 for every day of the month. You can edit the total of any month.'),
             if (several)
               PfCard(
@@ -155,7 +160,7 @@ class _MonthlyScreenState extends State<MonthlyScreen> {
             else if (_loading && _data == null)
               const Padding(padding: EdgeInsets.all(30), child: Center(child: CircularProgressIndicator()))
             else if (items.isEmpty)
-              const PfEmpty(Icons.event_repeat_rounded, 'No monthly vehicles yet. Add them in the admin panel.')
+              const PfEmpty(Icons.event_repeat_rounded, 'No monthly vehicles yet. Tap "Add monthly vehicle".')
             else
               for (final m in items) _card(m, showLot),
           ]),
@@ -217,6 +222,25 @@ class _MonthlyScreenState extends State<MonthlyScreen> {
     );
   }
 
+  Future<void> _add() async {
+    final s = context.read<AppState>();
+    final lots = s.allLots;
+    if (lots.isEmpty) return;
+    final String initial = (_lotId.isNotEmpty && lots.any((l) => l.id == _lotId)) ? _lotId : (s.lot?.id ?? lots.first.id);
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Brand.surface,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+      builder: (_) => _AddSheet(lots: lots, initialLotId: initial),
+    );
+    if (saved == true) {
+      if (!mounted) return;
+      context.read<AppState>().refresh(); // so a monthly vehicle is tagged at check-in
+      _load();
+    }
+  }
+
   Future<void> _edit(Map<String, dynamic> m) async {
     final saved = await showModalBottomSheet<bool>(
       context: context,
@@ -225,7 +249,11 @@ class _MonthlyScreenState extends State<MonthlyScreen> {
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
       builder: (_) => _BillSheet(item: m, month: _key, label: _label, days: (_data?['days'] as num?)?.toInt() ?? 0, rate: (_data?['ratePerDay'] as num?) ?? 2000),
     );
-    if (saved == true) _load();
+    if (saved == true) {
+      if (!mounted) return;
+      context.read<AppState>().refresh();
+      _load();
+    }
   }
 }
 
@@ -293,6 +321,36 @@ class _BillSheetState extends State<_BillSheet> {
     }
   }
 
+  Future<void> _remove() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('Remove monthly vehicle?'),
+        content: Text('${widget.item['plate']} will no longer be a monthly vehicle. Its bills are deleted with it.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('Remove')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() {
+      _busy = true;
+      _err = null;
+    });
+    try {
+      await context.read<AppState>().api.removeMonthly(widget.item['id'] as String);
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _err = e is ApiException ? e.message : 'Could not remove it. Check your connection and try again.';
+          _busy = false;
+        });
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Padding(
@@ -335,6 +393,110 @@ class _BillSheetState extends State<_BillSheet> {
               style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
               child: Text('Reset to ${money(_computed)}'),
             ),
+            const SizedBox(height: 6),
+            TextButton.icon(
+              onPressed: _busy ? null : _remove,
+              icon: const Icon(Icons.delete_outline_rounded, color: Brand.danger),
+              label: const Text('Remove from monthly vehicles', style: TextStyle(color: Brand.danger)),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// Adds a monthly vehicle (or renews it when the plate is already registered in that lot).
+class _AddSheet extends StatefulWidget {
+  final List<Lot> lots;
+  final String initialLotId;
+  const _AddSheet({required this.lots, required this.initialLotId});
+  @override
+  State<_AddSheet> createState() => _AddSheetState();
+}
+
+class _AddSheetState extends State<_AddSheet> {
+  final _plate = TextEditingController();
+  final _owner = TextEditingController();
+  late String _lotId;
+  bool _busy = false;
+  String? _err;
+
+  @override
+  void initState() {
+    super.initState();
+    _lotId = widget.initialLotId;
+  }
+
+  @override
+  void dispose() {
+    _plate.dispose();
+    _owner.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final plate = normPlate(_plate.text);
+    if (plate.isEmpty) {
+      setState(() => _err = 'Type the number plate.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _err = null;
+    });
+    try {
+      await context.read<AppState>().api.addMonthly(_lotId, plate, ownerName: _owner.text.trim());
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _err = e is ApiException ? e.message : 'Could not save. Check your connection and try again.';
+          _busy = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            const Text('Add monthly vehicle', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 4),
+            const Text('It is billed UGX 2,000 for every day of the month, and its visits are not charged one by one.', style: TextStyle(color: Brand.muted, fontSize: 13)),
+            const SizedBox(height: 16),
+            if (widget.lots.length > 1) ...[
+              DropdownButtonFormField<String>(
+                value: _lotId,
+                dropdownColor: Brand.surface2,
+                decoration: const InputDecoration(labelText: 'Parking lot', prefixIcon: Icon(Icons.place_rounded)),
+                items: [for (final Lot l in widget.lots) DropdownMenuItem<String>(value: l.id, child: Text(l.name))],
+                onChanged: (v) {
+                  if (v != null) setState(() => _lotId = v);
+                },
+              ),
+              const SizedBox(height: 10),
+            ],
+            TextField(
+              controller: _plate,
+              textCapitalization: TextCapitalization.characters,
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, letterSpacing: 1.5),
+              decoration: const InputDecoration(labelText: 'Number plate', prefixIcon: Icon(Icons.pin_rounded)),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _owner,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(labelText: 'Owner name (optional)', prefixIcon: Icon(Icons.person_outline_rounded)),
+            ),
+            if (_err != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_err!, style: const TextStyle(color: Brand.danger))),
+            const SizedBox(height: 16),
+            FilledButton(onPressed: _busy ? null : _save, child: Text(_busy ? 'Saving...' : 'Save')),
           ]),
         ),
       ),
