@@ -1,6 +1,6 @@
 import { FormEvent, useState } from 'react';
 import { useAuth } from './auth';
-import { Activity, Lot, Session, api, balanceOf, duration, fmtDateTime, isMain, money, roleLabel, sizeLabel, usePoll, Size } from './lib';
+import { Activity, Lot, Session, api, balanceOf, billedUntil, duration, FIXED_RATES, fmtDateTime, isMain, money, roleLabel, sizeLabel, usePoll, Size } from './lib';
 import { Empty, Err, Field, Icon, Modal, PageHead, Segmented, Stat, Tag, VehicleIcon, VehiclePick } from './ui';
 
 const useLots = () => usePoll(() => api<Lot[]>('/api/lots'), 60_000);
@@ -147,6 +147,107 @@ export function DashboardPage() {
   );
 }
 
+// ---------------------------------------------------------------- Cash by day
+interface CashDay {
+  lotId: string; lotName: string; start: string; end: string; cash: number; payments: number;
+  checkIns: number; left: number; manualEntries: number; backdated: number;
+  byAttendant: { name: string; cars: number; revenue: number }[];
+}
+const pad2 = (n: number) => String(n).padStart(2, '0');
+const toInput = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+const fromInput = (v: string) => { const [y, m, d] = v.split('-').map(Number); return new Date(y, m - 1, d); }; // local midnight
+const daysAgo = (n: number) => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - n); return d; };
+
+export function CashDaysPage() {
+  const { user } = useAuth();
+  const { data: lots } = useLots();
+  const [lotId, setLotId] = useState('');
+  const [from, setFrom] = useState(toInput(daysAgo(29)));
+  const [to, setTo] = useState(toInput(new Date()));
+  const [open, setOpen] = useState<CashDay | null>(null);
+  const valid = !!from && !!to && fromInput(to) >= fromInput(from);
+  const qs = new URLSearchParams({
+    from: valid ? fromInput(from).toISOString() : '', to: valid ? fromInput(to).toISOString() : '', ...(lotId ? { lotId } : {}),
+  }).toString();
+  const { data, error } = usePoll(() => (valid ? api<{ total: number; days: CashDay[] }>(`/api/cash-days?${qs}`) : Promise.resolve(null)), 60_000, [qs, valid]);
+  const preset = (a: number, b: number) => { setFrom(toInput(daysAgo(a))); setTo(toInput(daysAgo(b))); };
+  const several = !lotId && (lots?.length ?? 0) > 1;
+  const one = from === to;
+
+  return (
+    <>
+      <PageHead title="Cash by day" sub={scopeText(user, lots, lotId)}>
+        <LotSelect lots={lots} value={lotId} onChange={setLotId} />
+      </PageHead>
+      <p className="sub" style={{ margin: '-4px 0 16px' }}>
+        A day is an 18-hour session that starts with its first check-in, so it is listed under the date it started. Its cash is the money for the vehicles checked in during it.
+      </p>
+      <div className="card" style={{ marginBottom: 16 }}>
+        <div className="row" style={{ marginBottom: 0 }}>
+          <Field label="From"><input type="date" value={from} max={toInput(new Date())} onChange={(e) => { setFrom(e.target.value); if (e.target.value && (!to || to < e.target.value)) setTo(e.target.value); }} /></Field>
+          <Field label="To"><input type="date" value={to} min={from} max={toInput(new Date())} onChange={(e) => setTo(e.target.value)} /></Field>
+        </div>
+        <div className="btnrow" style={{ marginTop: 12 }}>
+          <button type="button" className="ghost small" onClick={() => preset(0, 0)}>Today</button>
+          <button type="button" className="ghost small" onClick={() => preset(1, 1)}>Yesterday</button>
+          <button type="button" className="ghost small" onClick={() => preset(6, 0)}>Last 7 days</button>
+          <button type="button" className="ghost small" onClick={() => preset(29, 0)}>Last 30 days</button>
+          <button type="button" className="ghost small" onClick={() => preset(89, 0)}>Last 90 days</button>
+        </div>
+      </div>
+      <Err msg={!valid ? 'Choose a start date and an end date that is the same or later.' : error} />
+      {data && (
+        <>
+          <div className="grid">
+            <Stat icon="cash" label={one ? 'Cash for this date' : 'Cash for these dates'} value={money(data.total)} tone="accent" />
+            <Stat icon="calendar" label="Days" value={data.days.length} />
+            <Stat icon="check" label="Check-ins" value={data.days.reduce((t, d) => t + d.checkIns, 0)} />
+          </div>
+          <div className="card pad0 wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Day (18 hours)</th>{several && <th>Parking lot</th>}
+                  <th className="num">Check-ins</th><th className="num">Left</th><th className="num">Cash</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.days.length ? data.days.map((d) => (
+                  <tr key={`${d.lotId}|${d.start}`} className="click" onClick={() => setOpen(d)}>
+                    <td><b>{fmtDateTime(d.start)}</b><div className="muted">to {fmtDateTime(d.end)}</div></td>
+                    {several && <td>{d.lotName}</td>}
+                    <td className="num">{d.checkIns}</td><td className="num">{d.left}</td><td className="num"><b>{money(d.cash)}</b></td>
+                  </tr>
+                )) : <tr><td colSpan={several ? 5 : 4} className="muted">No day started on the chosen dates.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+      {open && (
+        <Modal title={`Day of ${fmtDateTime(open.start)}`} onClose={() => setOpen(null)}>
+          <p className="sub" style={{ marginTop: -8, marginBottom: 14 }}>{open.lotName} - {fmtDateTime(open.start)} to {fmtDateTime(open.end)}</p>
+          <div className="grid">
+            <Stat icon="cash" label="Cash" value={money(open.cash)} tone="accent" />
+            <Stat icon="check" label="Check-ins" value={open.checkIns} />
+            <Stat icon="logout" label="Left" value={open.left} />
+            <Stat icon="edit" label="Manual entries" value={open.manualEntries} tone={open.manualEntries > 0 ? 'warn' : undefined} />
+          </div>
+          <div className="card pad0 wrap">
+            <table>
+              <thead><tr><th>Attendant</th><th className="num">Payments</th><th className="num">Cash</th></tr></thead>
+              <tbody>
+                {open.byAttendant.length ? open.byAttendant.map((a) => <tr key={a.name}><td><b>{a.name}</b></td><td className="num">{a.cars}</td><td className="num">{money(a.revenue)}</td></tr>)
+                  : <tr><td colSpan={3} className="muted">No payments on this day.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </Modal>
+      )}
+    </>
+  );
+}
+
 // ---------------------------------------------------------------- Vehicles
 interface Detail extends Session { photo?: string | null }
 interface Quote { amount: number; minutes: number; blocks: number; paidAmount: number; balance: number }
@@ -179,6 +280,7 @@ function VehicleModal({ id, onClose, onChanged }: { id: string; onClose: () => v
             <div className="line"><span>Checked in</span><b>{fmtDateTime(s.entryAt)}</b></div>
             {s.exitAt && <div className="line"><span>Left</span><b>{fmtDateTime(s.exitAt)}</b></div>}
             {q && s.status === 'parked' && <div className="line"><span>Parked for</span><b>{duration(q.minutes)}</b></div>}
+            {s.status === 'parked' && billedUntil(s) !== null && <div className="line"><span>Billed until</span><b>{fmtDateTime(new Date(billedUntil(s)!).toISOString())}</b></div>}
             {s.ownerName ? <div className="line"><span>Owner</span><b>{s.ownerName}</b></div> : null}
             {s.ownerPhone ? <div className="line"><span>Phone</span><b>{s.ownerPhone}</b></div> : null}
             <div className="line"><span>Checked in by</span><b>{s.checkedInBy?.name ?? '-'}</b></div>
@@ -202,6 +304,11 @@ function VehicleModal({ id, onClose, onChanged }: { id: string; onClose: () => v
             </div>
           )}
           <div className="btnrow">
+            {s.status === 'parked' && billedUntil(s) !== null && Date.now() >= (billedUntil(s) as number) && (
+              <button onClick={() => { if (confirm(`The billed day of ${s.plate} has ended. Bill another day (${money(FIXED_RATES[s.size] ?? FIXED_RATES.small)})?`)) run(() => api(`/api/sessions/${id}/bill-again`, { method: 'POST', body: '{}' })); }}>
+                <Icon name="cash" size={16} />Bill another day
+              </button>
+            )}
             {s.status === 'parked' && (
               <button className="outline" onClick={() => { if (confirm(`Check out ${s.plate}? The vehicle is leaving.`)) run(() => api(`/api/sessions/${id}/check-out`, { method: 'POST', body: '{}' })); }}>
                 <Icon name="logout" size={16} />Check out (vehicle leaves)
