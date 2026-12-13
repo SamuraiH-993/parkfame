@@ -107,6 +107,7 @@ class ParkSession {
   final String? checkedInBy;
   final bool unpaid;
   final bool backdated; // recorded by an admin as already parked before the app was in use
+  final int? billedDays; // days billed so far; a new day is only added when staff bill it (null = monthly / day parking)
 
   const ParkSession({
     required this.id,
@@ -133,6 +134,7 @@ class ParkSession {
     this.checkedInBy,
     this.unpaid = false,
     this.backdated = false,
+    this.billedDays,
   });
 
   static DateTime? _dt(dynamic v) => v == null ? null : DateTime.parse(v as String).toLocal();
@@ -170,6 +172,7 @@ class ParkSession {
       checkedInBy: by is Map ? by['name'] as String? : null,
       unpaid: j['unpaid'] == true,
       backdated: j['backdated'] == true,
+      billedDays: (j['billedDays'] as num?)?.toInt(),
     );
   }
 
@@ -198,7 +201,15 @@ class ParkSession {
         checkedInBy: checkedInBy,
         unpaid: unpaid,
         backdated: backdated,
+        billedDays: billedDays,
       );
+
+  /// When the days billed so far are over. null = this vehicle is not billed day by day (monthly, day parking).
+  DateTime? get billedUntil =>
+      (billedDays == null || monthly || parkingType == 'day') ? null : entryAt.add(Duration(minutes: billedDays! * 18 * 60));
+
+  /// True when the billed day has ended and staff may bill the next day (nothing is billed automatically).
+  bool get canBillAgain => status == 'parked' && !pending && billedUntil != null && !DateTime.now().isBefore(billedUntil!);
 
   /// The same record with one more payment added (used for payments still waiting to be sent).
   ParkSession withPayment(Payment p) => _copy(paidAmount: paidAmount + p.amount, payments: [...payments, p]);
