@@ -14,7 +14,7 @@ import { canAccessLot, lotScope, requireAdmin } from '../middleware';
 const r = Router();
 
 const dto = (m: any) => serialize({
-  id: m.id, lotId: m.lot_id, lotName: m.lot_name, plate: m.plate, ownerName: m.owner_name,
+  id: m.id, lotId: m.lot_id, lotName: m.lot_name, plate: m.plate, ownerName: m.owner_name, ownerPhone: m.owner_phone,
   paidUntil: m.paid_until, createdAt: m.created_at, updatedAt: m.updated_at, updatedBy: m.updated_by,
 });
 
@@ -58,7 +58,7 @@ r.get('/bills', requireAdmin, asyncH(async (req, res) => {
     const b = (m.bills ?? {})[month] ?? {};
     const edited = typeof b.total === 'number';
     return serialize({
-      id: m.id, lotId: m.lot_id, lotName: m.lot_name, plate: m.plate, ownerName: m.owner_name, paidUntil: m.paid_until,
+      id: m.id, lotId: m.lot_id, lotName: m.lot_name, plate: m.plate, ownerName: m.owner_name, ownerPhone: m.owner_phone, paidUntil: m.paid_until,
       computed, total: edited ? b.total : computed, edited, note: b.note ?? null, paid: b.paid === true, paidAt: b.paidAt ?? null,
     });
   });
@@ -104,6 +104,7 @@ r.post('/', requireAdmin, asyncH(async (req, res) => {
     lotId: z.string().min(1),
     plate: z.string().min(1).max(60),
     ownerName: z.string().max(80).nullable().optional(),
+    ownerPhone: z.string().max(30).nullable().optional(),
     paidUntil: z.string().datetime().nullable().optional(), // last day the month is paid for; empty = no end date
   }).parse(req.body);
   const u = req.user!;
@@ -116,11 +117,11 @@ r.post('/', requireAdmin, asyncH(async (req, res) => {
   const id = monthlyDocId(b.lotId, plate);
   const existed = !!(await row('select 1 from monthly_plates where id = $1', [id]));
   await pool.query(
-    `insert into monthly_plates (id, lot_id, lot_name, plate, owner_name, paid_until, created_at, updated_at, updated_by)
-     values ($1,$2,$3,$4,$5,$6, now(), now(), $7::jsonb)
-     on conflict (id) do update set lot_name = excluded.lot_name, owner_name = excluded.owner_name,
+    `insert into monthly_plates (id, lot_id, lot_name, plate, owner_name, owner_phone, paid_until, created_at, updated_at, updated_by)
+     values ($1,$2,$3,$4,$5,$6,$7, now(), now(), $8::jsonb)
+     on conflict (id) do update set lot_name = excluded.lot_name, owner_name = excluded.owner_name, owner_phone = excluded.owner_phone,
        paid_until = excluded.paid_until, updated_at = now(), updated_by = excluded.updated_by`,
-    [id, b.lotId, lot.name, plate, b.ownerName ? b.ownerName : null, b.paidUntil ? new Date(b.paidUntil) : null, json({ uid: u.uid, name: u.name })],
+    [id, b.lotId, lot.name, plate, b.ownerName ? b.ownerName : null, b.ownerPhone ? b.ownerPhone.trim() : null, b.paidUntil ? new Date(b.paidUntil) : null, json({ uid: u.uid, name: u.name })],
   );
   await logAdmin(u, `${existed ? 'renewed' : 'added'} monthly payer ${plate}`, { plate, lotId: b.lotId, lotName: lot.name });
   clearCache();
