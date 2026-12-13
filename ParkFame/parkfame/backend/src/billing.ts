@@ -76,3 +76,27 @@ export function stayFee(entryMs: number, endMs: number, size: VehicleSize, cfg: 
   }
   return calcFee(entryMs, end, size, cfg, parkingType);
 }
+
+/**
+ * Fee of a stored `sessions` row up to `endMs`. A normal vehicle (not monthly, not day parking) that has `billed_days` is
+ * charged ONLY for the days that were billed: day 1 at check-in, then one more day each time staff bill it again after a
+ * day has ended. Nothing is added automatically. Rows without `billed_days` (monthly, day parking) use the time-based fee.
+ */
+export function sessionFee(s: any, endMs: number) {
+  const entryMs = (s.entry_at as Date).getTime();
+  const parkingType: ParkingType = s.parking_type ?? 'standard';
+  const monthly = s.monthly === true;
+  if (s.billed_days != null && !monthly && parkingType !== 'day') {
+    const minutes = Math.max(0, Math.ceil((Math.max(endMs, entryMs + 60000) - entryMs) / 60000));
+    const days = Math.max(1, Number(s.billed_days));
+    const rate = FIXED_RATES[s.size as VehicleSize] ?? FIXED_RATES.small;
+    return { minutes, blocks: days, amount: days * rate };
+  }
+  return stayFee(entryMs, endMs, s.size, s.rates as RateConfig, parkingType, monthly);
+}
+
+/** When the days billed so far are over (the moment staff may bill the next day). null = this vehicle is not billed by hand. */
+export function billedUntilMs(s: any): number | null {
+  if (s.billed_days == null || s.monthly === true || (s.parking_type ?? 'standard') === 'day') return null;
+  return (s.entry_at as Date).getTime() + Number(s.billed_days) * DAY_MINUTES * 60000;
+}
