@@ -49,23 +49,51 @@ class _CheckInScreenState extends State<CheckInScreen> {
     super.dispose();
   }
 
-  /// Finds a number plate in the text the scanner read. Plates have no fixed length or pattern (UBA123X, UG123A,
-  /// a long custom plate of up to 15 letters and digits ...): a line that looks like a normal plate wins, otherwise the
-  /// longest line that mixes letters and digits.
+  /// Reads the number plate from what the scanner found. A plate can be ANY format and ANY length (letters, digits or a
+  /// mix), so nothing about its pattern is assumed: the plate is the text that stands out most in the photo (the largest
+  /// characters, preferring a mix of letters and digits). Lines of the same size that sit right above, below or beside it
+  /// belong to the same plate (two-line and motorcycle plates) and are joined in reading order.
   String? _findPlate(RecognizedText r) {
-    final standard = RegExp(r'^[A-Z]{2,3}[0-9]{3,4}[A-Z]?$');
-    final lines = <String>[for (final b in r.blocks) for (final l in b.lines) normPlate(l.text)];
-    for (final t in lines) {
-      if (standard.hasMatch(t)) return t;
+    final pieces = <_Piece>[];
+    for (final b in r.blocks) {
+      for (final l in b.lines) {
+        final t = normPlate(l.text);
+        if (t.isNotEmpty) pieces.add(_Piece(t, l.boundingBox));
+      }
     }
-    String? best;
-    for (final t in lines) {
-      final ok = t.length >= 2 && t.length <= 15 && RegExp(r'[A-Z]').hasMatch(t) && RegExp(r'[0-9]').hasMatch(t);
-      if (ok && (best == null || t.length > best.length)) best = t;
+    String cap(String t) => t.length > 30 ? t.substring(0, 30) : t;
+    if (pieces.isEmpty) {
+      final t = normPlate(r.text);
+      return t.isEmpty ? null : cap(t);
     }
-    if (best != null) return best;
-    final m = RegExp(r'[A-Z]{2,3}[0-9]{3,4}[A-Z]?').firstMatch(normPlate(r.text));
-    return m?.group(0);
+    double score(_Piece p) {
+      final mixed = RegExp(r'[A-Z]').hasMatch(p.text) && RegExp(r'[0-9]').hasMatch(p.text);
+      return p.rect.height * (mixed ? 1.6 : 1.0) * (p.text.length >= 3 ? 1.0 : 0.5);
+    }
+
+    var anchor = pieces.first;
+    for (final p in pieces) {
+      if (score(p) > score(anchor)) anchor = p;
+    }
+    final h = anchor.rect.height;
+    final group = <_Piece>[anchor];
+    for (final p in pieces) {
+      if (identical(p, anchor) || h <= 0) continue;
+      final ph = p.rect.height;
+      if (ph < h * 0.6 || ph > h * 1.6) continue; // other text on the car is not part of the plate
+      final vGap = p.rect.top >= anchor.rect.bottom ? p.rect.top - anchor.rect.bottom : (anchor.rect.top >= p.rect.bottom ? anchor.rect.top - p.rect.bottom : 0.0);
+      final hOverlap = (p.rect.right < anchor.rect.right ? p.rect.right : anchor.rect.right) - (p.rect.left > anchor.rect.left ? p.rect.left : anchor.rect.left);
+      final minW = p.rect.width < anchor.rect.width ? p.rect.width : anchor.rect.width;
+      final stacked = vGap <= h && hOverlap > minW * 0.3; // a second line of the same plate
+      final hGap = p.rect.left >= anchor.rect.right ? p.rect.left - anchor.rect.right : (anchor.rect.left >= p.rect.right ? anchor.rect.left - p.rect.right : 0.0);
+      final sameRow = vGap == 0 && hGap <= h * 1.5; // the plate split into two parts on one row
+      if (stacked || sameRow) group.add(p);
+    }
+    group.sort((a, b) {
+      final dy = (a.rect.center.dy - b.rect.center.dy).abs();
+      return dy < h * 0.5 ? a.rect.left.compareTo(b.rect.left) : a.rect.top.compareTo(b.rect.top);
+    });
+    return cap(group.map((p) => p.text).join());
   }
 
   Future<void> _takePhoto() async {
@@ -379,4 +407,11 @@ class _CheckInScreenState extends State<CheckInScreen> {
       ]),
     );
   }
+}
+
+/// One line of text found by the scanner: its letters/digits and where it sits in the photo.
+class _Piece {
+  final String text;
+  final Rect rect;
+  const _Piece(this.text, this.rect);
 }
