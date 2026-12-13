@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { randomUUID } from 'crypto';
 import { z } from 'zod';
 import { isUniqueViolation, json, pool, row, rows, tx, update } from '../db';
-import { applyFixedRates, stayFee } from '../billing';
+import { applyFixedRates, billedUntilMs, FIXED_RATES, sessionFee, stayFee } from '../billing';
 import { RateConfig, VEHICLE_SIZES, PARKING_TYPES, AppUser, ParkingType, VehicleSize } from '../types';
 import { cached, clearCache } from '../lib/cache';
 import { resolveDayStart } from '../lib/days';
@@ -35,7 +35,7 @@ const feeOf = (s: any, endMs: number) =>
   // a vehicle that already left keeps the final fee that was worked out at check-out
   s.status === 'exited' && s.amount != null
     ? { minutes: s.minutes ?? 0, blocks: s.blocks ?? 0, amount: s.amount as number }
-    : stayFee((s.entry_at as Date).getTime(), endMs, s.size, s.rates as RateConfig, s.parking_type ?? 'standard', s.monthly === true);
+    : sessionFee(s, endMs); // days billed by hand (see /bill-again); monthly and day parking use the time-based fee
 
 /** Cash received so far. Records from before payment moved to check-in: a finished stay counts as paid. */
 const paidOf = (s: any): number => s.paid_amount ?? (s.status === 'exited' ? (s.amount ?? 0) : 0);
@@ -136,6 +136,9 @@ r.post('/check-in', asyncH(async (req, res) => {
   // Payment is taken at check-in: "paid" means the first block (or first night / flat day fee) was received.
   const firstFee = stayFee(entryAt.getTime(), entryAt.getTime() + 60_000, body.size, lot.rates as RateConfig, body.parkingType, monthly).amount;
   const paidNow = body.paid ? firstFee : 0;
+  // days billed so far: the first day (a vehicle recorded as already parked earlier owes the days since it entered)
+  const billedDays = monthly || body.parkingType === 'day' ? null
+    : (backdated ? Math.max(1, stayFee(entryAt.getTime(), nowMs, body.size, lot.rates as RateConfig, 'standard', false).blocks) : 1);
   const by = { uid: u.uid, name: u.name };
   const payments = body.paid ? [{ amount: firstFee, at: captured.toISOString(), by }] : [];
   // the 18-hour day this vehicle belongs to (starts a new day when the previous one has ended)
@@ -149,11 +152,11 @@ r.post('/check-in', asyncH(async (req, res) => {
     await tx(async (c) => {
       await c.query(
         `insert into sessions (id, lot_id, lot_name, plate, size, parking_type, status, monthly, paid_amount, payments, day_start,
-           plate_source, detected_plate, owner_name, owner_phone, entry_at, backdated, synced_late, recorded_at, rates, checked_in_by)
-         values ($1,$2,$3,$4,$5,$6,'parked',$7,$8,$9::jsonb,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::jsonb,$20::jsonb)`,
+           plate_source, detected_plate, owner_name, owner_phone, entry_at, backdated, synced_late, recorded_at, rates, checked_in_by, billed_days)
+         values ($1,$2,$3,$4,$5,$6,'parked',$7,$8,$9::jsonb,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::jsonb,$20::jsonb,$21)`,
         [id, lotId, lot.name, plate, body.size, body.parkingType, monthly, paidNow, json(payments), dayStart,
           body.plateSource, detected, body.ownerName ?? null, body.ownerPhone ?? null, entryAt, backdated, syncedLate, new Date(nowMs),
-          json(applyFixedRates(lot.rates)), json(by)],
+          json(applyFixedRates(lot.rates)), json(by), billedDays],
       );
       await c.query('insert into session_photos (session_id, photo) values ($1,$2)', [id, body.photoBase64]);
       await addActivity({
@@ -208,6 +211,7 @@ r.post('/backdate', requireAdmin, asyncH(async (req, res) => {
   const monthly = await isMonthlyPlate(b.lotId, plate, nowMs);
   const owedSoFar = stayFee(t, nowMs, b.size, lot.rates as RateConfig, 'standard', monthly).amount;
   const paidNow = b.settled ? owedSoFar : 0;
+  const backBilledDays = monthly ? null : Math.max(1, stayFee(t, nowMs, b.size, lot.rates as RateConfig, 'standard', false).blocks);
   const by = { uid: u.uid, name: u.name };
   // recorded as "paid before the app" only on the vehicle itself: it is NOT added to the cash totals
   const payments = b.settled ? [{ amount: owedSoFar, at: new Date(nowMs).toISOString(), by, note: 'before-app' }] : [];
@@ -219,10 +223,10 @@ r.post('/backdate', requireAdmin, asyncH(async (req, res) => {
   await tx(async (c) => {
     await c.query(
       `insert into sessions (id, lot_id, lot_name, plate, size, parking_type, status, monthly, paid_amount, payments, day_start,
-         plate_source, detected_plate, owner_name, owner_phone, entry_at, backdated, synced_late, recorded_at, rates, checked_in_by)
-       values ($1,$2,$3,$4,$5,'standard','parked',$6,$7,$8::jsonb,$9,'manual',null,$10,$11,$12,true,false,$13,$14::jsonb,$15::jsonb)`,
+         plate_source, detected_plate, owner_name, owner_phone, entry_at, backdated, synced_late, recorded_at, rates, checked_in_by, billed_days)
+       values ($1,$2,$3,$4,$5,'standard','parked',$6,$7,$8::jsonb,$9,'manual',null,$10,$11,$12,true,false,$13,$14::jsonb,$15::jsonb,$16)`,
       [id, b.lotId, lot.name, plate, b.size, monthly, paidNow, json(payments), dayStart,
-        b.ownerName || null, b.ownerPhone || null, entryAt, new Date(nowMs), json(applyFixedRates(lot.rates)), json(by)],
+        b.ownerName || null, b.ownerPhone || null, entryAt, new Date(nowMs), json(applyFixedRates(lot.rates)), json(by), backBilledDays],
     );
     await addActivity({
       type: 'CHECK_IN', message, flagged: true, sessionId: id, plate,
@@ -270,7 +274,7 @@ r.patch('/:id', requireSuperAdmin, asyncH(async (req, res) => {
   // a finished session keeps its amount in sync with the corrected details
   if (s.status === 'exited' && (upd.size !== undefined || upd.entry_at !== undefined)) {
     const entry = (upd.entry_at as Date | undefined) ?? (s.entry_at as Date);
-    const q = stayFee(entry.getTime(), (s.exit_at as Date).getTime(), (upd.size as VehicleSize | undefined) ?? s.size, s.rates as RateConfig, s.parking_type ?? 'standard', s.monthly === true);
+    const q = sessionFee({ ...s, entry_at: entry, size: (upd.size as VehicleSize | undefined) ?? s.size }, (s.exit_at as Date).getTime());
     upd.amount = q.amount; upd.minutes = q.minutes; upd.blocks = q.blocks;
     upd.unpaid = q.amount - paidOf(s) > 0;
   }
@@ -411,6 +415,31 @@ r.post('/:id/pay', asyncH(async (req, res) => {
       sessionId: s.id, plate: s.plate, amount: received, userId: u.uid, userName: u.name, lotId: s.lot_id, lotName: s.lot_name, at,
     }, c);
     return { amount: received, paidAmount: paid + received, balance: remaining };
+  });
+  clearCache();
+  res.json(out);
+}));
+
+// ---- bill another day: nothing is billed automatically; staff add the next day once the billed day has ended ----
+r.post('/:id/bill-again', asyncH(async (req, res) => {
+  const u = req.user!;
+  const out = await tx(async (c) => {
+    const s = await row('select * from sessions where id = $1 for update', [req.params.id], c);
+    if (!s) throw new HttpError(404, 'Not found');
+    assertAccess(u, s.lot_id);
+    if (s.status !== 'parked') throw new HttpError(409, 'This vehicle has already left');
+    const until = billedUntilMs(s);
+    if (until === null) throw new HttpError(409, 'This vehicle is not billed day by day');
+    if (Date.now() < until) throw new HttpError(409, 'The billed day has not ended yet');
+    const days = Number(s.billed_days) + 1;
+    await update('sessions', 'id', s.id, { billed_days: days }, c);
+    const rate = FIXED_RATES[s.size as VehicleSize] ?? FIXED_RATES.small;
+    await addActivity({
+      type: 'ADMIN', message: `${u.name} billed ${s.plate} for another day (day ${days}, UGX ${rate.toLocaleString('en-US')})`,
+      sessionId: s.id, plate: s.plate, amount: rate, userId: u.uid, userName: u.name, lotId: s.lot_id, lotName: s.lot_name, at: new Date(),
+    }, c);
+    const fresh = await row('select * from sessions where id = $1', [s.id], c);
+    return sessionDto(fresh!, true);
   });
   clearCache();
   res.json(out);
