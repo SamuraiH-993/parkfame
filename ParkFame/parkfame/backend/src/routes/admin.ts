@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto';
 import { z } from 'zod';
 import { createAuthUser, deleteAuthUser, updateAuthUser } from '../supabase';
 import { json, pool, row, rows, tx, update } from '../db';
-import { applyFixedRates, defaultRates } from '../billing';
+import { applyFixedRates, defaultRates, stayFee } from '../billing';
 import { cached, clearCache } from '../lib/cache';
 import { canAccessLot, forgetUser, isSuperAdmin, lotScope, requireAdmin, requireSuperAdmin } from '../middleware';
 import { activityDto, asyncH, HttpError, logAdmin, serialize } from '../lib/util';
@@ -223,7 +223,7 @@ r.get('/stats', requireAdmin, asyncH(async (req, res) => {
     const demandStart = dayStart - (demandDays - 1) * DAY;
     const [lotsAll, parkedAll, exitedAll, entriesAll, paymentsAll, demandAll] = await Promise.all([
       rows('select id, name, capacity, day_start from lots'),
-      rows(`select lot_id from sessions where status = 'parked'`),
+      rows(`select lot_id, entry_at, day_start, size, rates, parking_type, monthly, paid_amount from sessions where status = 'parked'`),
       rows(`select lot_id, entry_at, day_start, exit_at, amount, paid_amount, checked_out_by from sessions where exit_at >= $1`, [new Date(recentFrom)]),
       rows('select lot_id, plate_source, entry_at, day_start from sessions where entry_at >= $1', [new Date(recentFrom)]),
       rows('select * from payments where at >= $1', [new Date(recentFrom)]),
@@ -254,11 +254,16 @@ r.get('/stats', requireAdmin, asyncH(async (req, res) => {
     for (const l of lotDocs) if (l.day_start) latest.set(l.id, (l.day_start as Date).getTime());
     for (const c of cash) if (c.day > (latest.get(c.lotId) ?? 0)) latest.set(c.lotId, c.day);
     const lotsInView = lotDocs.filter((l) => !lotId || l.id === lotId);
-    // A day only counts as "today" while its 18 hours are running. The moment they end, every "today" figure of that lot
-    // goes back to zero; the next check-in then starts a new day.
+    // A day counts as "today" while its 18 hours run and, after that, until none of its vehicles is left on the Parked
+    // screen. Then every "today" figure of that lot goes back to zero; the next check-in starts a new day.
     const nowMs = Date.now();
     const active = new Map<string, number>();
-    for (const [k, v] of latest) if (nowMs < v + 18 * 3600_000) active.set(k, v);
+    // After the 18 hours end, the session still counts as today for as long as one of its vehicles is still parked and
+    // fully paid (it is still on the Parked screen); unpaid ones move to the Not paid list when the 18 hours end.
+    const stillParked = (lot: string, day: number) => parkedAll.some((p) =>
+      p.lot_id === lot && ((p.day_start ?? p.entry_at) as Date).getTime() === day &&
+      stayFee((p.entry_at as Date).getTime(), nowMs, p.size, p.rates, p.parking_type ?? 'standard', p.monthly === true).amount - (p.paid_amount ?? 0) <= 0);
+    for (const [k, v] of latest) if (nowMs < v + 18 * 3600_000 || stillParked(k, v)) active.set(k, v);
 
     // chart: one bar per 18-hour day (the latest 7 days of each lot; with several lots, bar N adds up every lot's Nth latest day)
     const daysByLot = new Map<string, number[]>();
@@ -305,7 +310,8 @@ r.get('/stats', requireAdmin, asyncH(async (req, res) => {
       series: demandSeries,
     };
     const dayOf = (lot: string) => active.get(lot);
-    const checkOutsToday = exited.filter((d) => dayOf(d.lot_id) !== undefined && (d.exit_at as Date).getTime() >= (dayOf(d.lot_id) as number)).length;
+    // Left today = vehicles of the current 18-hour session (the ones logged in during it) that have left, whenever they left
+    const checkOutsToday = exited.filter((d) => dayOf(d.lot_id) !== undefined && ((d.day_start ?? d.entry_at) as Date).getTime() === dayOf(d.lot_id)).length;
     const todayEntries = entries.filter((d) => dayOf(d.lot_id) !== undefined && ((d.day_start ?? d.entry_at) as Date).getTime() === dayOf(d.lot_id));
     const current = cash.filter((c) => active.get(c.lotId) !== undefined && c.day === active.get(c.lotId));
     const revenueToday = current.reduce((s, c) => s + c.amount, 0);
