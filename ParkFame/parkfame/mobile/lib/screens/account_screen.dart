@@ -6,6 +6,7 @@ import '../models.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'cash_days_screen.dart';
+import 'monthly_screen.dart';
 
 class AccountScreen extends StatelessWidget {
   const AccountScreen({super.key});
@@ -71,6 +72,18 @@ class AccountScreen extends StatelessWidget {
               subtitle: const Text('See the cash of any past day', style: TextStyle(color: Brand.muted, fontSize: 12)),
               trailing: const Icon(Icons.chevron_right_rounded, color: Brand.muted),
               onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const CashDaysScreen())),
+            ),
+          ),
+        if (s.isAdmin)
+          PfCard(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: EdgeInsets.zero,
+            child: ListTile(
+              leading: const Icon(Icons.event_repeat_rounded, color: Brand.accent),
+              title: const Text('Monthly vehicles', style: TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: const Text('Bill each month: UGX 2,000 a day', style: TextStyle(color: Brand.muted, fontSize: 12)),
+              trailing: const Icon(Icons.chevron_right_rounded, color: Brand.muted),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const MonthlyScreen())),
             ),
           ),
         const SizedBox(height: 16),
