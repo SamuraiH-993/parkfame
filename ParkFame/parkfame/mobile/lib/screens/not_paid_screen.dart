@@ -6,8 +6,14 @@ import '../utils.dart';
 import '../widgets.dart';
 import 'session_sheet.dart';
 
-class NotPaidScreen extends StatelessWidget {
+class NotPaidScreen extends StatefulWidget {
   const NotPaidScreen({super.key});
+  @override
+  State<NotPaidScreen> createState() => _NotPaidScreenState();
+}
+
+class _NotPaidScreenState extends State<NotPaidScreen> {
+  String _q = '';
 
   @override
   Widget build(BuildContext context) {
@@ -19,6 +25,9 @@ class NotPaidScreen extends StatelessWidget {
       total += s.balanceOf(x);
       if (s.timesNotPaid(x.plate) > 1) repeat.add(normPlate(x.plate));
     }
+    // search by number plate (motorcycles and cars)
+    final q = normPlate(_q);
+    final shown = q.isEmpty ? list : list.where((x) => normPlate(x.plate).contains(q)).toList();
     return SafeArea(
       child: RefreshIndicator(
         onRefresh: s.refresh,
@@ -38,14 +47,29 @@ class NotPaidScreen extends StatelessWidget {
                     ),
                 ]),
               ),
-              Text(money(total), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: Brand.danger)),
+              const SizedBox(width: 12),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Text(money(total), maxLines: 1, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: Brand.danger)),
+                ),
+              ),
             ]),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            onChanged: (v) => setState(() => _q = v),
+            textCapitalization: TextCapitalization.characters,
+            decoration: const InputDecoration(hintText: 'Search plate', prefixIcon: Icon(Icons.search_rounded)),
           ),
           const SizedBox(height: 14),
           if (list.isEmpty)
             const PfEmpty(Icons.verified_rounded, 'Everyone has paid.')
+          else if (shown.isEmpty)
+            const PfEmpty(Icons.search_off_rounded, 'No unpaid vehicle with that plate.')
           else
-            for (final x in list) SessionTile(s: x, showDefaults: true),
+            for (final x in shown) SessionTile(s: x, showDefaults: true),
         ]),
       ),
     );
