@@ -49,16 +49,22 @@ class _CheckInScreenState extends State<CheckInScreen> {
     super.dispose();
   }
 
-  /// Finds a number plate in the text the scanner read. Examples: UBA123X, UAB 456C, UG123A.
+  /// Finds a number plate in the text the scanner read. Plates have no fixed length or pattern (UBA123X, UG123A,
+  /// a long custom plate of up to 15 letters and digits ...): a line that looks like a normal plate wins, otherwise the
+  /// longest line that mixes letters and digits.
   String? _findPlate(RecognizedText r) {
-    final re = RegExp(r'[A-Z]{2,3}[0-9]{3,4}[A-Z]?');
-    for (final b in r.blocks) {
-      for (final l in b.lines) {
-        final m = re.firstMatch(normPlate(l.text));
-        if (m != null) return m.group(0);
-      }
+    final standard = RegExp(r'^[A-Z]{2,3}[0-9]{3,4}[A-Z]?$');
+    final lines = <String>[for (final b in r.blocks) for (final l in b.lines) normPlate(l.text)];
+    for (final t in lines) {
+      if (standard.hasMatch(t)) return t;
     }
-    final m = re.firstMatch(normPlate(r.text));
+    String? best;
+    for (final t in lines) {
+      final ok = t.length >= 2 && t.length <= 15 && RegExp(r'[A-Z]').hasMatch(t) && RegExp(r'[0-9]').hasMatch(t);
+      if (ok && (best == null || t.length > best.length)) best = t;
+    }
+    if (best != null) return best;
+    final m = RegExp(r'[A-Z]{2,3}[0-9]{3,4}[A-Z]?').firstMatch(normPlate(r.text));
     return m?.group(0);
   }
 
@@ -159,8 +165,8 @@ class _CheckInScreenState extends State<CheckInScreen> {
       setState(() => _err = 'Scan the number plate first.');
       return;
     }
-    if (plate.length < 3) {
-      setState(() => _err = _manual ? 'Type the number plate (at least 3 letters or digits).' : 'The plate has not been read yet. Scan it again.');
+    if (plate.isEmpty) {
+      setState(() => _err = _manual ? 'Type the number plate.' : 'The plate has not been read yet. Scan it again.');
       return;
     }
     final scanned = !_manual && _detected != null && plate == _detected;
@@ -221,10 +227,10 @@ class _CheckInScreenState extends State<CheckInScreen> {
     final s = context.watch<AppState>();
     final plate = normPlate(_plate.text);
     final locked = _detected != null && !_manual; // a scanned plate cannot be edited
-    final monthly = plate.length >= 3 && s.isMonthlyPlate(plate);
+    final monthly = plate.isNotEmpty && s.isMonthlyPlate(plate);
     final fee = s.lot == null ? 0 : s.firstFee(_size ?? 'small', _dayParking ? 'day' : 'standard', plate);
     final chosen = _size != null;
-    final plateOk = _photo != null && plate.length >= 3;
+    final plateOk = _photo != null && plate.isNotEmpty;
 
     return SafeArea(
       child: ListView(padding: const EdgeInsets.all(16), children: [
@@ -311,7 +317,7 @@ class _CheckInScreenState extends State<CheckInScreen> {
               ],
               if (monthly) ...[
                 const SizedBox(height: 8),
-                const Text('Monthly payer: UGX 2,000 per night.', style: TextStyle(color: Brand.ok, fontWeight: FontWeight.w700)),
+                const Text('Monthly vehicle: billed once a month (UGX 2,000 a day). Nothing to pay now.', style: TextStyle(color: Brand.ok, fontWeight: FontWeight.w700)),
               ],
               const SizedBox(height: 22),
 
@@ -327,6 +333,7 @@ class _CheckInScreenState extends State<CheckInScreen> {
               PfCard(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
                 child: Column(children: [
+                  if (!monthly) ...[
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     value: _paid,
@@ -335,6 +342,7 @@ class _CheckInScreenState extends State<CheckInScreen> {
                     subtitle: Text(_dayParking ? 'Day parking: flat fee.' : 'Counting starts now. 1 day = 18 hours. Switch off if they have not paid yet.', style: const TextStyle(fontSize: 12)),
                   ),
                   const Divider(height: 1),
+                  ],
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     value: _dayParking,
