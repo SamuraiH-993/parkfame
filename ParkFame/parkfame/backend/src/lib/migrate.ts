@@ -9,6 +9,7 @@ import { stayFee } from '../billing';
  */
 export async function migrate() {
   await pool.query('alter table sessions add column if not exists billed_days integer');
+  await pool.query("alter table monthly_plates add column if not exists bills jsonb not null default '{}'::jsonb");
   const parked = await rows(
     `select id, entry_at, size, rates from sessions where status = 'parked' and billed_days is null and monthly = false and parking_type = 'standard'`);
   for (const s of parked) {
