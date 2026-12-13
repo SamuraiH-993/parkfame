@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { migrate } from './lib/migrate';
 import compression from 'compression';
 import cors from 'cors';
 import express, { NextFunction, Request, Response } from 'express';
@@ -45,5 +46,6 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
 const port = Number(process.env.PORT ?? 4000);
 app.listen(port, () => {
   console.log(`ParkFame API listening on :${port}`);
+  migrate().catch((e) => console.error('Database update failed (run: alter table sessions add column if not exists billed_days integer):', e.message));
   bootstrapFromEnv().catch((e) => console.error('Bootstrap failed:', e.message));
 });
