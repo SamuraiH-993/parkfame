@@ -181,8 +181,8 @@ class AppState extends ChangeNotifier {
   List<ParkSession> get parkedScreen {
     final cached = _parkedScreenCache;
     if (cached != null) return cached;
-    final day = currentDayStart;
-    final running = day != null && DateTime.now().isBefore(day.add(dayLength));
+    final day = _runningDayStart;
+    final running = day != null;
     return _parkedScreenCache = parked.where((s) {
       if (balanceOf(s) <= 0) return true;
       return running && (s.dayStart ?? s.entryAt).isAtSameMomentAs(day!);
@@ -243,12 +243,23 @@ class AppState extends ChangeNotifier {
     return best;
   }
 
-  /// Start of the current day: the latest 18-hour day, but only while its 18 hours are running.
-  /// The moment they end this is null and every "today" figure is zero; the next check-in starts a new day.
-  DateTime? get currentDayStart {
+  /// The latest 18-hour day, only while its 18 hours are running (the Parked screen uses this).
+  DateTime? get _runningDayStart {
     final d = _latestDayStart;
     if (d == null || !DateTime.now().isBefore(d.add(dayLength))) return null;
     return d;
+  }
+
+  /// Start of the current session ("today"): the latest 18-hour day while it runs and, after that, for as long as one of
+  /// its vehicles is still parked and paid up (still on the Parked screen). Then every "today" figure is zero and the
+  /// next check-in starts a new day.
+  DateTime? get currentDayStart {
+    final running = _runningDayStart;
+    if (running != null) return running;
+    final d = _latestDayStart;
+    if (d == null) return null;
+    final stays = parked.any((s) => (s.dayStart ?? s.entryAt).isAtSameMomentAs(d) && balanceOf(s) <= 0);
+    return stays ? d : null;
   }
 
   /// The day's total: only cash actually RECEIVED, for the vehicles logged in during the current 18-hour day.
@@ -265,18 +276,21 @@ class AppState extends ChangeNotifier {
     return sum;
   }
 
-  /// Vehicles that left during the current 18-hour day (the same "today" as Cash today, not the calendar day).
+  /// Vehicles of the current 18-hour session (the ones logged in during it) that have left, whenever they left.
+  /// Same session as Cash today, so the two always line up.
   int get checkOutsToday {
     final day = currentDayStart;
     if (day == null) return 0;
-    return history.where((s) => s.exitAt != null && !s.exitAt!.isBefore(day)).length;
+    return history.where((s) => s.exitAt != null && (s.dayStart ?? s.entryAt).isAtSameMomentAs(day)).length;
   }
 
   /// "12 Dec, 06:46 - 13 Dec, 00:46": the 18-hour day that Cash today, Parked and Left today belong to.
   String? get dayWindowLabel {
     final day = currentDayStart;
     if (day == null) return 'Day ended. A new day starts with the next check-in.';
-    return '${fmtDateTime(day)} - ${fmtDateTime(day.add(dayLength))}';
+    final end = day.add(dayLength);
+    final over = !DateTime.now().isBefore(end);
+    return '${fmtDateTime(day)} - ${fmtDateTime(end)}${over ? ' (18 hours over, vehicles still parked)' : ''}';
   }
 
   ParkSession _localSession(PendingOp o, DateTime day) {
