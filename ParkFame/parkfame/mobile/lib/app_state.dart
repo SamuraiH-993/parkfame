@@ -61,6 +61,8 @@ class AppState extends ChangeNotifier {
   bool loading = false;
   String? error;
   Timer? _timer;
+  Timer? _dayTimer; // re-draws the screens the moment the current 18-hour day ends
+  bool _dayEnded = false;
   bool _refreshing = false;
 
   String get name => (me?['name'] ?? '') as String;
@@ -231,14 +233,22 @@ class AppState extends ChangeNotifier {
     return _historyCache = out;
   }
 
-  /// Start of the current day: the latest 18-hour day (it stays current until the next vehicle starts a new one).
-  DateTime? get currentDayStart {
+  /// Start of the latest 18-hour day that was ever started (it may already be over).
+  DateTime? get _latestDayStart {
     DateTime? best;
     for (final s in [...parked, ...history, ..._serverUnpaid]) {
       final d = s.dayStart ?? s.entryAt;
       if (best == null || d.isAfter(best)) best = d;
     }
     return best;
+  }
+
+  /// Start of the current day: the latest 18-hour day, but only while its 18 hours are running.
+  /// The moment they end this is null and every "today" figure is zero; the next check-in starts a new day.
+  DateTime? get currentDayStart {
+    final d = _latestDayStart;
+    if (d == null || !DateTime.now().isBefore(d.add(dayLength))) return null;
+    return d;
   }
 
   /// The day's total: only cash actually RECEIVED, for the vehicles logged in during the current 18-hour day.
@@ -255,7 +265,19 @@ class AppState extends ChangeNotifier {
     return sum;
   }
 
-  int get checkOutsToday => history.where((s) => s.exitAt != null && isToday(s.exitAt!)).length;
+  /// Vehicles that left during the current 18-hour day (the same "today" as Cash today, not the calendar day).
+  int get checkOutsToday {
+    final day = currentDayStart;
+    if (day == null) return 0;
+    return history.where((s) => s.exitAt != null && !s.exitAt!.isBefore(day)).length;
+  }
+
+  /// "12 Dec, 06:46 - 13 Dec, 00:46": the 18-hour day that Cash today, Parked and Left today belong to.
+  String? get dayWindowLabel {
+    final day = currentDayStart;
+    if (day == null) return 'Day ended. A new day starts with the next check-in.';
+    return '${fmtDateTime(day)} - ${fmtDateTime(day.add(dayLength))}';
+  }
 
   ParkSession _localSession(PendingOp o, DateTime day) {
     final d = o.data;
@@ -292,6 +314,15 @@ class AppState extends ChangeNotifier {
   void _startTimer() {
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 30), (_) => refresh());
+    _dayTimer?.cancel();
+    _dayTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      final d = _latestDayStart;
+      final ended = d != null && !DateTime.now().isBefore(d.add(dayLength));
+      if (ended != _dayEnded) {
+        _dayEnded = ended;
+        notifyListeners();
+      }
+    });
   }
 
   Future<void> bootstrap() async {
@@ -352,6 +383,7 @@ class AppState extends ChangeNotifier {
     } on ApiException catch (e) {
       // the server refused this account (disabled, removed ...): stop and say why
       _timer?.cancel();
+      _dayTimer?.cancel();
       me = null;
       lot = null;
       error = e.message;
@@ -638,6 +670,7 @@ class AppState extends ChangeNotifier {
 
   void reset() {
     _timer?.cancel();
+    _dayTimer?.cancel();
     me = null;
     lot = null;
     allLots = [];
@@ -660,6 +693,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _timer?.cancel();
+    _dayTimer?.cancel();
     super.dispose();
   }
 }
