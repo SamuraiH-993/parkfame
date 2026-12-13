@@ -61,7 +61,9 @@ class ApiService {
       final uri = Uri.parse('$apiBaseUrl$path');
       final http.Response r = method == 'GET'
           ? await _client.get(uri, headers: headers).timeout(timeout)
-          : await _client.post(uri, headers: headers, body: jsonEncode(body ?? {})).timeout(timeout);
+          : method == 'DELETE'
+              ? await _client.delete(uri, headers: headers).timeout(timeout)
+              : await _client.post(uri, headers: headers, body: jsonEncode(body ?? {})).timeout(timeout);
       // gateway errors = the server is starting up / unreachable; an expired sign-in must not discard saved work
       if (r.statusCode == 502 || r.statusCode == 503 || r.statusCode == 504 || r.statusCode == 429) {
         throw OfflineException('The server is not reachable right now.');
@@ -142,6 +144,20 @@ class ApiService {
       if (note != null) 'note': note.isEmpty ? null : note,
       if (paid != null) 'paid': paid,
     });
+  }
+
+  /// Adds a monthly vehicle (or renews it when the plate is already registered in that lot). Admins only.
+  Future<void> addMonthly(String lotId, String plate, {String? ownerName}) async {
+    await _req('POST', '/api/monthly', body: <String, dynamic>{
+      'lotId': lotId,
+      'plate': plate,
+      'ownerName': (ownerName == null || ownerName.isEmpty) ? null : ownerName,
+    });
+  }
+
+  /// Removes a monthly vehicle. Admins only.
+  Future<void> removeMonthly(String id) async {
+    await _req('DELETE', '/api/monthly/${Uri.encodeComponent(id)}');
   }
 
   Future<String?> photo(String id) async => (await _req('GET', '/api/sessions/$id', retries: 1) as Map)['photo'] as String?;
