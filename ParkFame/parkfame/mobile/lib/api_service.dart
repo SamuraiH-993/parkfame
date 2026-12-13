@@ -147,11 +147,12 @@ class ApiService {
   }
 
   /// Adds a monthly vehicle (or renews it when the plate is already registered in that lot). Admins only.
-  Future<void> addMonthly(String lotId, String plate, {String? ownerName}) async {
+  Future<void> addMonthly(String lotId, String plate, {String? ownerName, String? ownerPhone}) async {
     await _req('POST', '/api/monthly', body: <String, dynamic>{
       'lotId': lotId,
       'plate': plate,
       'ownerName': (ownerName == null || ownerName.isEmpty) ? null : ownerName,
+      'ownerPhone': (ownerPhone == null || ownerPhone.isEmpty) ? null : ownerPhone,
     });
   }
 
