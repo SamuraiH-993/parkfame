@@ -12,7 +12,7 @@ import { canAccessLot, lotScope, requireAdmin, requireSuperAdmin } from '../midd
 const r = Router();
 
 const checkInSchema = z.object({
-  plate: z.string().min(3).max(24), // plates can be longer than 10 characters
+  plate: z.string().min(1).max(60), // any plate: no fixed number of letters/digits
   size: z.enum(VEHICLE_SIZES as [VehicleSize, ...VehicleSize[]]),
   lotId: z.string().optional(),
   ownerName: z.string().max(80).optional(),
@@ -102,7 +102,7 @@ r.post('/check-in', asyncH(async (req, res) => {
   if (!lot) throw new HttpError(404, 'Parking lot not found');
 
   const plate = normalizePlate(body.plate);
-  if (plate.length < 3 || plate.length > 20) throw new HttpError(400, 'Number plate must be 3 to 20 letters/digits');
+  if (plate.length < 1 || plate.length > 30) throw new HttpError(400, 'Number plate must be 1 to 30 letters/digits');
   const detected = body.detectedPlate ? normalizePlate(body.detectedPlate) : null;
   if (!body.photoBase64) throw new HttpError(400, 'A photo of the number plate is required');
   // Anti-fraud: a scanned plate can never be altered. Only an explicit "manual" entry may differ, and it is flagged.
@@ -140,7 +140,7 @@ r.post('/check-in', asyncH(async (req, res) => {
   const billedDays = monthly || body.parkingType === 'day' ? null
     : (backdated ? Math.max(1, stayFee(entryAt.getTime(), nowMs, body.size, lot.rates as RateConfig, 'standard', false).blocks) : 1);
   const by = { uid: u.uid, name: u.name };
-  const payments = body.paid ? [{ amount: firstFee, at: captured.toISOString(), by }] : [];
+  const payments = body.paid && firstFee > 0 ? [{ amount: firstFee, at: captured.toISOString(), by }] : [];
   // the 18-hour day this vehicle belongs to (starts a new day when the previous one has ended)
   const dayStart = await resolveDayStart(lotId, entryAt.getTime());
 
@@ -163,7 +163,7 @@ r.post('/check-in', asyncH(async (req, res) => {
         type: 'CHECK_IN', message, flagged: manual || backdated, sessionId: id, plate,
         userId: u.uid, userName: u.name, lotId, lotName: lot.name, at: captured,
       }, c);
-      if (body.paid) {
+      if (body.paid && firstFee > 0) {
         await c.query(
           `insert into payments (id, session_id, plate, lot_id, lot_name, amount, kind, at, entry_at, day_start, by_user)
            values ($1,$2,$3,$4,$5,$6,'check-in',$7,$8,$9,$10::jsonb)`,
@@ -187,7 +187,7 @@ r.post('/check-in', asyncH(async (req, res) => {
 r.post('/backdate', requireAdmin, asyncH(async (req, res) => {
   const b = z.object({
     lotId: z.string().min(1),
-    plate: z.string().min(3).max(24),
+    plate: z.string().min(1).max(60),
     size: z.enum(VEHICLE_SIZES as [VehicleSize, ...VehicleSize[]]),
     entryAt: z.string().datetime(),
     ownerName: z.string().max(80).optional(),
@@ -199,7 +199,7 @@ r.post('/backdate', requireAdmin, asyncH(async (req, res) => {
   const lot = await row('select * from lots where id = $1', [b.lotId]);
   if (!lot) throw new HttpError(404, 'Parking lot not found');
   const plate = normalizePlate(b.plate);
-  if (plate.length < 3 || plate.length > 20) throw new HttpError(400, 'Number plate must be 3 to 20 letters/digits');
+  if (plate.length < 1 || plate.length > 30) throw new HttpError(400, 'Number plate must be 1 to 30 letters/digits');
   const nowMs = Date.now();
   const t = new Date(b.entryAt).getTime();
   if (t > nowMs) throw new HttpError(400, 'Entry time cannot be in the future');
@@ -240,7 +240,7 @@ r.post('/backdate', requireAdmin, asyncH(async (req, res) => {
 // ---- main admin: edit / delete any vehicle record -------------------------
 r.patch('/:id', requireSuperAdmin, asyncH(async (req, res) => {
   const b = z.object({
-    plate: z.string().min(3).max(24).optional(),
+    plate: z.string().min(1).max(60).optional(),
     size: z.enum(VEHICLE_SIZES as [VehicleSize, ...VehicleSize[]]).optional(),
     entryAt: z.string().datetime().optional(),
     ownerName: z.string().max(80).nullable().optional(),
@@ -253,7 +253,7 @@ r.patch('/:id', requireSuperAdmin, asyncH(async (req, res) => {
 
   if (b.plate !== undefined) {
     const plate = normalizePlate(b.plate);
-    if (plate.length < 3 || plate.length > 20) throw new HttpError(400, 'Number plate must be 3 to 20 letters/digits');
+    if (plate.length < 1 || plate.length > 30) throw new HttpError(400, 'Number plate must be 1 to 30 letters/digits');
     if (plate !== s.plate && s.status === 'parked') {
       const dup = await rows(`select id, plate from sessions where lot_id = $1 and status = 'parked'`, [s.lot_id]);
       if (dup.some((d) => d.id !== id && d.plate === plate)) throw new HttpError(409, `${plate} is already parked in this lot`);
