@@ -12,7 +12,7 @@ export const DAY_MINUTES = DAY_HOURS * 60;
 /** For the first 30 days every day is 18 hours. After 30 days the days become 24 hours. */
 export const LONG_STAY_DAYS = 30;
 export const LONG_STAY_MINUTES = LONG_STAY_DAYS * 1440;
-/** A monthly car pays this much for every night (every started 24 hours). */
+/** A monthly car is billed this much for every day of the month (see the Monthly vehicles screen). */
 export const MONTHLY_NIGHT_RATE = 2000;
 
 export function defaultRates(): RateConfig {
@@ -64,7 +64,7 @@ export function calcFee(entryMs: number, exitMs: number, size: VehicleSize, _cfg
 
 /**
  * Fee for a whole stay. The first day is always due from the moment of check-in (never less than one day).
- * Monthly cars: UGX 2,000 per night.
+ * Monthly cars owe nothing per visit: they are billed once a month (days in the month x UGX 2,000) on the Monthly vehicles screen.
  */
 export function stayFee(entryMs: number, endMs: number, size: VehicleSize, cfg: RateConfig,
   parkingType: ParkingType = 'standard', monthly = false) {
@@ -72,7 +72,7 @@ export function stayFee(entryMs: number, endMs: number, size: VehicleSize, cfg: 
   if (monthly && parkingType !== 'day') {
     const minutes = Math.ceil((end - entryMs) / 60000);
     const nights = Math.max(1, Math.ceil(minutes / 1440));
-    return { minutes, blocks: nights, amount: nights * MONTHLY_NIGHT_RATE };
+    return { minutes, blocks: nights, amount: 0 }; // billed monthly, not per visit
   }
   return calcFee(entryMs, end, size, cfg, parkingType);
 }
