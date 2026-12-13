@@ -250,16 +250,23 @@ class AppState extends ChangeNotifier {
     return d;
   }
 
-  /// Start of the current session ("today"): the latest 18-hour day while it runs and, after that, for as long as one of
-  /// its vehicles is still parked and paid up (still on the Parked screen). Then every "today" figure is zero and the
-  /// next check-in starts a new day.
+  /// Start of the current session ("today"). A session stays "today" until its vehicles have left the Parked screen:
+  /// the previous session while any of its paid vehicles is still parked, otherwise the latest session while its 18 hours
+  /// run (and after that while its paid vehicles are still parked). Then every "today" figure is zero and the next
+  /// check-in starts a new day.
   DateTime? get currentDayStart {
-    final running = _runningDayStart;
-    if (running != null) return running;
     final d = _latestDayStart;
     if (d == null) return null;
-    final stays = parked.any((s) => (s.dayStart ?? s.entryAt).isAtSameMomentAs(d) && balanceOf(s) <= 0);
-    return stays ? d : null;
+    bool holdsParkedScreen(DateTime day) => parked.any((s) => (s.dayStart ?? s.entryAt).isAtSameMomentAs(day) && balanceOf(s) <= 0);
+    // The session before the latest one stays "today" while its paid vehicles are still on the Parked screen.
+    DateTime? prev;
+    for (final s in [...parked, ...history, ..._serverUnpaid]) {
+      final x = s.dayStart ?? s.entryAt;
+      if (x.isBefore(d) && (prev == null || x.isAfter(prev))) prev = x;
+    }
+    if (prev != null && holdsParkedScreen(prev)) return prev;
+    if (_runningDayStart != null) return d;
+    return holdsParkedScreen(d) ? d : null;
   }
 
   /// The day's total: only cash actually RECEIVED, for the vehicles logged in during the current 18-hour day.
