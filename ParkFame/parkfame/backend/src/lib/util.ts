@@ -67,7 +67,7 @@ export function sessionDto(r: any, hasPhoto: boolean = r.photo != null) {
     recordedAt: r.recorded_at, exitAt: r.exit_at, amount: r.amount, minutes: r.minutes, blocks: r.blocks,
     paymentMethod: r.payment_method, rates, checkedInBy: r.checked_in_by, checkedOutBy: r.checked_out_by,
     monthly: r.monthly === true, paidAmount, payments: r.payments ?? [], unpaid: r.unpaid === true,
-    dayStart: r.day_start, hasPhoto,
+    dayStart: r.day_start, billedDays: r.billed_days ?? null, hasPhoto,
   });
 }
 
