@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto';
 import { z } from 'zod';
 import { createAuthUser, deleteAuthUser, updateAuthUser } from '../supabase';
 import { json, pool, row, rows, tx, update } from '../db';
-import { applyFixedRates, defaultRates, stayFee } from '../billing';
+import { applyFixedRates, defaultRates, sessionFee } from '../billing';
 import { cached, clearCache } from '../lib/cache';
 import { canAccessLot, forgetUser, isSuperAdmin, lotScope, requireAdmin, requireSuperAdmin } from '../middleware';
 import { activityDto, asyncH, HttpError, logAdmin, serialize } from '../lib/util';
@@ -223,7 +223,7 @@ r.get('/stats', requireAdmin, asyncH(async (req, res) => {
     const demandStart = dayStart - (demandDays - 1) * DAY;
     const [lotsAll, parkedAll, exitedAll, entriesAll, paymentsAll, demandAll] = await Promise.all([
       rows('select id, name, capacity, day_start from lots'),
-      rows(`select lot_id, entry_at, day_start, size, rates, parking_type, monthly, paid_amount from sessions where status = 'parked'`),
+      rows(`select lot_id, entry_at, day_start, size, rates, parking_type, monthly, paid_amount, billed_days from sessions where status = 'parked'`),
       rows(`select lot_id, entry_at, day_start, exit_at, amount, paid_amount, checked_out_by from sessions where exit_at >= $1`, [new Date(recentFrom)]),
       rows('select lot_id, plate_source, entry_at, day_start from sessions where entry_at >= $1', [new Date(recentFrom)]),
       rows('select * from payments where at >= $1', [new Date(recentFrom)]),
@@ -262,7 +262,7 @@ r.get('/stats', requireAdmin, asyncH(async (req, res) => {
     // fully paid (it is still on the Parked screen); unpaid ones move to the Not paid list when the 18 hours end.
     const stillParked = (lot: string, day: number) => parkedAll.some((p) =>
       p.lot_id === lot && ((p.day_start ?? p.entry_at) as Date).getTime() === day &&
-      stayFee((p.entry_at as Date).getTime(), nowMs, p.size, p.rates, p.parking_type ?? 'standard', p.monthly === true).amount - (p.paid_amount ?? 0) <= 0);
+      sessionFee(p, nowMs).amount - (p.paid_amount ?? 0) <= 0);
     // The session before the latest one stays "today" while its paid vehicles are still on the Parked screen.
     const dayTimes = (lot: string) => [...entriesAll, ...parkedAll].filter((d) => d.lot_id === lot).map((d) => ((d.day_start ?? d.entry_at) as Date).getTime());
     for (const [k, v] of latest) {
@@ -353,6 +353,68 @@ r.get('/stats', requireAdmin, asyncH(async (req, res) => {
     };
   });
   res.json(out);
+}));
+
+// ---- cash by day ----------------------------------------------------------
+// Cash for each 18-hour day (the day starts when its first vehicle is checked in). `from` / `to` are instants: the start of the
+// first and of the last calendar day to look at, as worked out by the device that asks (so every phone and browser uses its own
+// midnight). A day is listed under the date it STARTED, and its cash is the money for the vehicles logged in during it.
+r.get('/cash-days', requireAdmin, asyncH(async (req, res) => {
+  const DAY = 86400_000;
+  const lotId = (req.query.lotId as string | undefined) || undefined;
+  const scope = lotScope(req.user!);
+  if (lotId && !canAccessLot(req.user!, lotId)) throw new HttpError(403, 'You do not manage that parking lot');
+  const fromMs = Date.parse(String(req.query.from ?? ''));
+  const toMs = Date.parse(String(req.query.to ?? ''));
+  if (Number.isNaN(fromMs) || Number.isNaN(toMs) || toMs < fromMs) throw new HttpError(400, 'Choose a valid date');
+  const endMs = toMs + DAY; // the whole last day
+  if (endMs - fromMs > 400 * DAY) throw new HttpError(400, 'Choose a period of up to 400 days');
+  const lotsFilter = lotId ? [lotId] : scope; // null = every lot (super admin)
+  const lotSql = lotsFilter ? ' and lot_id = any($3)' : '';
+  const args = (extra: unknown[] = []) => [new Date(fromMs), new Date(endMs), ...(lotsFilter ? [lotsFilter] : []), ...extra];
+
+  const [lotsAll, sess, pays] = await Promise.all([
+    rows('select id, name from lots'),
+    rows(`select lot_id, plate_source, backdated, entry_at, day_start, exit_at, amount, paid_amount, checked_out_by from sessions
+          where coalesce(day_start, entry_at) >= $1 and coalesce(day_start, entry_at) < $2${lotSql}`, args()),
+    rows(`select lot_id, amount, by_user, coalesce(day_start, entry_at, at) as day from payments
+          where coalesce(day_start, entry_at, at) >= $1 and coalesce(day_start, entry_at, at) < $2${lotSql}`, args()),
+  ]);
+  const lotName = new Map<string, string>(lotsAll.map((l: any) => [l.id, l.name]));
+
+  type Day = { lotId: string; lotName: string; start: number; cash: number; payments: number; checkIns: number; left: number; manual: number; backdated: number; by: Map<string, { name: string; cars: number; revenue: number }> };
+  const days = new Map<string, Day>();
+  const dayOf = (lot: string, t: number): Day => {
+    const key = `${lot}|${t}`;
+    let d = days.get(key);
+    if (!d) { d = { lotId: lot, lotName: lotName.get(lot) ?? '', start: t, cash: 0, payments: 0, checkIns: 0, left: 0, manual: 0, backdated: 0, by: new Map() }; days.set(key, d); }
+    return d;
+  };
+  const addCash = (d: Day, amount: number, uid: string, name: string) => {
+    d.cash += amount; d.payments += 1;
+    const b = d.by.get(uid) ?? { name, cars: 0, revenue: 0 };
+    b.cars += 1; b.revenue += amount; d.by.set(uid, b);
+  };
+  for (const x of pays) addCash(dayOf(x.lot_id, (x.day as Date).getTime()), x.amount ?? 0, x.by_user?.uid ?? 'unknown', x.by_user?.name ?? 'Unknown');
+  for (const x of sess) {
+    const d = dayOf(x.lot_id, ((x.day_start ?? x.entry_at) as Date).getTime());
+    if (x.backdated === true) { d.backdated += 1; continue; } // vehicles back-dated for demand figures are not part of a day's work
+    d.checkIns += 1;
+    if (x.plate_source === 'manual') d.manual += 1;
+    if (x.exit_at) d.left += 1;
+    // records from before payment moved to check-in (no paid_amount) count in full
+    if (x.paid_amount === null && x.exit_at && (x.amount ?? 0) > 0) addCash(d, x.amount, x.checked_out_by?.uid ?? 'unknown', x.checked_out_by?.name ?? 'Unknown');
+  }
+  const list = [...days.values()]
+    .filter((d) => d.checkIns > 0 || d.cash > 0)
+    .sort((a, b) => b.start - a.start || a.lotName.localeCompare(b.lotName))
+    .map((d) => ({
+      lotId: d.lotId, lotName: d.lotName,
+      start: new Date(d.start).toISOString(), end: new Date(d.start + 18 * 3600_000).toISOString(),
+      cash: d.cash, payments: d.payments, checkIns: d.checkIns, left: d.left, manualEntries: d.manual, backdated: d.backdated,
+      byAttendant: [...d.by.values()].sort((a, b) => b.revenue - a.revenue),
+    }));
+  res.json({ total: list.reduce((t, d) => t + d.cash, 0), days: list });
 }));
 
 // ---- activity feed --------------------------------------------------------
