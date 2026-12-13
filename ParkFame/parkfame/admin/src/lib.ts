@@ -23,7 +23,7 @@ export interface Session {
   id: string; lotId: string; lotName: string; plate: string; size: Size; status: 'parked' | 'exited';
   ownerName?: string | null; ownerPhone?: string | null; hasPhoto: boolean;
   entryAt: string; exitAt?: string | null; amount?: number | null; minutes?: number | null; blocks?: number | null;
-  paymentMethod?: string | null; backdated?: boolean; monthly?: boolean; paidAmount?: number; unpaid?: boolean; parkingType?: ParkingType; plateSource?: 'scan' | 'manual'; detectedPlate?: string | null; rates: Rates; checkedInBy?: { name: string }; checkedOutBy?: { name: string } | null;
+  paymentMethod?: string | null; backdated?: boolean; monthly?: boolean; paidAmount?: number; unpaid?: boolean; parkingType?: ParkingType; billedDays?: number | null; plateSource?: 'scan' | 'manual'; detectedPlate?: string | null; rates: Rates; checkedInBy?: { name: string }; checkedOutBy?: { name: string } | null;
 }
 export interface Activity { id: string; type: 'CHECK_IN' | 'CHECK_OUT' | 'PAYMENT' | 'LOGIN' | 'ADMIN'; message: string; plate?: string; userName: string; lotId?: string; lotName?: string; flagged?: boolean; at: string }
 
@@ -74,7 +74,14 @@ export function stayFee(entryMs: number, endMs: number, size: Size, cfg: Rates, 
 /** What a vehicle costs: the final fee once it left, the live fee while it is parked. */
 export function feeOf(s: Session, nowMs = Date.now()) {
   if (s.status === 'exited') return s.amount ?? 0;
+  // a normal vehicle is charged only for the days billed (day 1 at check-in, then one more each time staff bill it again)
+  if (s.billedDays != null && s.monthly !== true && (s.parkingType ?? 'standard') !== 'day') return Math.max(1, s.billedDays) * (FIXED_RATES[s.size] ?? FIXED_RATES.small);
   return stayFee(new Date(s.entryAt).getTime(), nowMs, s.size, s.rates, s.parkingType ?? 'standard', s.monthly === true).amount;
+}
+/** When the days billed so far are over (then staff may bill the next day). null = not billed day by day. */
+export function billedUntil(s: Session): number | null {
+  if (s.billedDays == null || s.monthly === true || (s.parkingType ?? 'standard') === 'day') return null;
+  return new Date(s.entryAt).getTime() + s.billedDays * DAY_MINUTES * 60000;
 }
 /** What the vehicle still owes (0 = paid in full). */
 export const balanceOf = (s: Session, nowMs = Date.now()) => Math.max(0, feeOf(s, nowMs) - (s.paidAmount ?? 0));
