@@ -42,7 +42,7 @@ int _ceilDiv(int a, int b) => a <= 0 ? 0 : (a + b - 1) ~/ b;
 const int dayMinutes = 18 * 60;
 const int longStayMinutes = 30 * 1440;
 
-Quote stayQuote(DateTime entry, DateTime end, String size, Rates rates, {String parkingType = 'standard', bool monthly = false}) {
+Quote stayQuote(DateTime entry, DateTime end, String size, Rates rates, {String parkingType = 'standard', bool monthly = false, int? billedDays}) {
   final stop = end.isBefore(entry.add(const Duration(minutes: 1))) ? entry.add(const Duration(minutes: 1)) : end;
   final int minutes = _ceilDiv(stop.difference(entry).inSeconds, 60);
 
@@ -54,6 +54,12 @@ Quote stayQuote(DateTime entry, DateTime end, String size, Rates rates, {String 
   }
 
   final rate = rates.rateFor(size);
+  // a normal vehicle pays only for the days that were billed (day 1 at check-in, then one more each time staff bill it);
+  // nothing is added automatically
+  if (billedDays != null) {
+    final int d = max<int>(1, billedDays);
+    return Quote(minutes, d, rate, d * rate, null);
+  }
   final int shortDays = min<int>(max<int>(1, _ceilDiv(minutes, dayMinutes)), longStayMinutes ~/ dayMinutes);
   final int longDays = minutes > longStayMinutes ? _ceilDiv(minutes - longStayMinutes, 1440) : 0;
   final int blocks = shortDays + longDays;
