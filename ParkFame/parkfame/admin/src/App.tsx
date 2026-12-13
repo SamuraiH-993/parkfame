@@ -54,7 +54,7 @@ export default function App() {
           <NavLink to="/" end className={link}><Icon name="dashboard" />Dashboard</NavLink>
           <NavLink to="/cash" className={link}><Icon name="cash" />Cash by day</NavLink>
           <NavLink to="/vehicles" className={link}><Icon name="car" />Vehicles</NavLink>
-          <NavLink to="/monthly" className={link}><Icon name="calendar" />Monthly payers</NavLink>
+          <NavLink to="/monthly" className={link}><Icon name="calendar" />Monthly vehicles</NavLink>
           <NavLink to="/activity" className={link}><Icon name="activity" />Live activity</NavLink>
           <NavLink to="/lots" className={link}><Icon name="pin" />Lots &amp; rates</NavLink>
           <NavLink to="/users" className={link}><Icon name="users" />Staff</NavLink>
