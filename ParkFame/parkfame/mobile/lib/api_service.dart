@@ -128,6 +128,22 @@ class ApiService {
   /// Bills one more day for a parked vehicle whose billed day has ended.
   Future<void> billAgain(String id) async => _req('POST', '/api/sessions/$id/bill-again', body: <String, dynamic>{});
 
+  /// Monthly vehicles of a month ("2026-12") with what each is billed (admins only).
+  Future<Map<String, dynamic>> monthlyBills(String month, {String? lotId}) async {
+    final q = 'month=${Uri.encodeQueryComponent(month)}${lotId != null ? '&lotId=${Uri.encodeQueryComponent(lotId)}' : ''}';
+    return Map<String, dynamic>.from(await _req('GET', '/api/monthly/bills?$q', retries: 2) as Map);
+  }
+
+  /// Edits one month's bill: [total] null = back to days x 2,000; [paid] marks the month as paid.
+  Future<void> saveMonthlyBill(String id, String month, {num? total, String? note, bool? paid}) async {
+    await _req('POST', '/api/monthly/${Uri.encodeComponent(id)}/bill', body: <String, dynamic>{
+      'month': month,
+      'total': total,
+      if (note != null) 'note': note.isEmpty ? null : note,
+      if (paid != null) 'paid': paid,
+    });
+  }
+
   Future<String?> photo(String id) async => (await _req('GET', '/api/sessions/$id', retries: 1) as Map)['photo'] as String?;
 
   /// `clientId` makes this safe to retry: the server keeps only the first copy.
