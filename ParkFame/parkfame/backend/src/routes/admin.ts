@@ -263,7 +263,14 @@ r.get('/stats', requireAdmin, asyncH(async (req, res) => {
     const stillParked = (lot: string, day: number) => parkedAll.some((p) =>
       p.lot_id === lot && ((p.day_start ?? p.entry_at) as Date).getTime() === day &&
       stayFee((p.entry_at as Date).getTime(), nowMs, p.size, p.rates, p.parking_type ?? 'standard', p.monthly === true).amount - (p.paid_amount ?? 0) <= 0);
-    for (const [k, v] of latest) if (nowMs < v + 18 * 3600_000 || stillParked(k, v)) active.set(k, v);
+    // The session before the latest one stays "today" while its paid vehicles are still on the Parked screen.
+    const dayTimes = (lot: string) => [...entriesAll, ...parkedAll].filter((d) => d.lot_id === lot).map((d) => ((d.day_start ?? d.entry_at) as Date).getTime());
+    for (const [k, v] of latest) {
+      const before = dayTimes(k).filter((t) => t < v);
+      const prev = before.length ? Math.max(...before) : undefined;
+      if (prev !== undefined && stillParked(k, prev)) active.set(k, prev);
+      else if (nowMs < v + 18 * 3600_000 || stillParked(k, v)) active.set(k, v);
+    }
 
     // chart: one bar per 18-hour day (the latest 7 days of each lot; with several lots, bar N adds up every lot's Nth latest day)
     const daysByLot = new Map<string, number[]>();
