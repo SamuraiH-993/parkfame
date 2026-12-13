@@ -2,7 +2,7 @@ import { FormEvent, useState } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from './auth';
 import { isMain, roleLabel } from './lib';
-import { ActivityPage, DashboardPage, LotsPage, MonthlyPage, UsersPage, VehiclesPage } from './pages';
+import { ActivityPage, CashDaysPage, DashboardPage, LotsPage, MonthlyPage, UsersPage, VehiclesPage } from './pages';
 import { Icon, LogoMark, Splash, Tag, Wordmark } from './ui';
 
 function Login() {
@@ -52,6 +52,7 @@ export default function App() {
         <div className="brand"><LogoMark size={38} /><Wordmark size={22} /></div>
         <nav>
           <NavLink to="/" end className={link}><Icon name="dashboard" />Dashboard</NavLink>
+          <NavLink to="/cash" className={link}><Icon name="cash" />Cash by day</NavLink>
           <NavLink to="/vehicles" className={link}><Icon name="car" />Vehicles</NavLink>
           <NavLink to="/monthly" className={link}><Icon name="calendar" />Monthly payers</NavLink>
           <NavLink to="/activity" className={link}><Icon name="activity" />Live activity</NavLink>
@@ -72,6 +73,7 @@ export default function App() {
         </div>
         <Routes>
           <Route path="/" element={<DashboardPage />} />
+          <Route path="/cash" element={<CashDaysPage />} />
           <Route path="/vehicles" element={<VehiclesPage />} />
           <Route path="/monthly" element={<MonthlyPage />} />
           <Route path="/activity" element={<ActivityPage />} />
