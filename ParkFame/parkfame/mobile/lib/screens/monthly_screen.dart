@@ -173,6 +173,7 @@ class _MonthlyScreenState extends State<MonthlyScreen> {
     final paid = m['paid'] == true;
     final edited = m['edited'] == true;
     final owner = (m['ownerName'] as String?) ?? '';
+    final phone = (m['ownerPhone'] as String?) ?? '';
     final note = (m['note'] as String?) ?? '';
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
@@ -189,6 +190,7 @@ class _MonthlyScreenState extends State<MonthlyScreen> {
                   child: Text('${m['plate']}', maxLines: 1, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, letterSpacing: .5)),
                 ),
                 if (owner.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(owner, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.muted, fontSize: 12))),
+                if (phone.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(phone, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.muted, fontSize: 12))),
                 if (showLot && (m['lotName'] as String? ?? '').isNotEmpty)
                   Padding(padding: const EdgeInsets.only(top: 2), child: Text(m['lotName'] as String, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Brand.muted, fontSize: 12))),
                 const SizedBox(height: 6),
@@ -366,6 +368,14 @@ class _BillSheetState extends State<_BillSheet> {
             ),
             const SizedBox(height: 4),
             Text('${widget.label}: ${widget.days} days x ${money(widget.rate)} = ${money(_computed)}', style: const TextStyle(color: Brand.muted, fontSize: 13)),
+            if (((widget.item['ownerName'] as String?) ?? '').isNotEmpty || ((widget.item['ownerPhone'] as String?) ?? '').isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  [for (final k in ['ownerName', 'ownerPhone']) if (((widget.item[k] as String?) ?? '').isNotEmpty) widget.item[k] as String].join('  -  '),
+                  style: const TextStyle(color: Brand.muted, fontSize: 13),
+                ),
+              ),
             const SizedBox(height: 16),
             TextField(
               controller: _total,
@@ -418,6 +428,7 @@ class _AddSheet extends StatefulWidget {
 class _AddSheetState extends State<_AddSheet> {
   final _plate = TextEditingController();
   final _owner = TextEditingController();
+  final _phone = TextEditingController();
   late String _lotId;
   bool _busy = false;
   String? _err;
@@ -432,6 +443,7 @@ class _AddSheetState extends State<_AddSheet> {
   void dispose() {
     _plate.dispose();
     _owner.dispose();
+    _phone.dispose();
     super.dispose();
   }
 
@@ -446,7 +458,7 @@ class _AddSheetState extends State<_AddSheet> {
       _err = null;
     });
     try {
-      await context.read<AppState>().api.addMonthly(_lotId, plate, ownerName: _owner.text.trim());
+      await context.read<AppState>().api.addMonthly(_lotId, plate, ownerName: _owner.text.trim(), ownerPhone: _phone.text.trim());
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       if (mounted) {
@@ -493,6 +505,13 @@ class _AddSheetState extends State<_AddSheet> {
               controller: _owner,
               textCapitalization: TextCapitalization.words,
               decoration: const InputDecoration(labelText: 'Owner name (optional)', prefixIcon: Icon(Icons.person_outline_rounded)),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _phone,
+              keyboardType: TextInputType.phone,
+              maxLength: 30,
+              decoration: const InputDecoration(labelText: 'Owner phone (optional)', prefixIcon: Icon(Icons.phone_outlined), counterText: ''),
             ),
             if (_err != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(_err!, style: const TextStyle(color: Brand.danger))),
             const SizedBox(height: 16),
