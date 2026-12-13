@@ -714,7 +714,7 @@ export function UsersPage() {
 
 // ---------------------------------------------------------------- Monthly payers
 interface MonthlyBillItem {
-  id: string; lotId: string; lotName: string; plate: string; ownerName?: string | null; paidUntil?: string | null;
+  id: string; lotId: string; lotName: string; plate: string; ownerName?: string | null; ownerPhone?: string | null; paidUntil?: string | null;
   computed: number; total: number; edited: boolean; note?: string | null; paid: boolean; paidAt?: string | null;
 }
 interface MonthlyBills { month: string; days: number; ratePerDay: number; computed: number; items: MonthlyBillItem[]; total: number; paidTotal: number }
@@ -729,7 +729,7 @@ export function MonthlyPage() {
   const { data, error, reload } = usePoll(
     () => api<MonthlyBills>(`/api/monthly/bills?month=${month}${lotId ? `&lotId=${encodeURIComponent(lotId)}` : ''}`), 30_000, [month, lotId]);
   const [err, setErr] = useState('');
-  const [f, setF] = useState({ lotId: '', plate: '', ownerName: '', paidUntil: '' });
+  const [f, setF] = useState({ lotId: '', plate: '', ownerName: '', ownerPhone: '', paidUntil: '' });
   const [edit, setEdit] = useState<MonthlyBillItem | null>(null);
   const [ef, setEf] = useState({ total: '', note: '', paid: false });
   const run = async (fn: () => Promise<unknown>) => { setErr(''); try { await fn(); reload(); return true; } catch (x: any) { setErr(x.message); return false; } };
@@ -737,9 +737,9 @@ export function MonthlyPage() {
     e.preventDefault();
     run(async () => {
       await api('/api/monthly', { method: 'POST', body: JSON.stringify({
-        lotId: f.lotId, plate: f.plate, ownerName: f.ownerName || null,
+        lotId: f.lotId, plate: f.plate, ownerName: f.ownerName || null, ownerPhone: f.ownerPhone || null,
         paidUntil: f.paidUntil ? new Date(`${f.paidUntil}T23:59:59`).toISOString() : null }) });
-      setF({ lotId: f.lotId, plate: '', ownerName: '', paidUntil: '' });
+      setF({ lotId: f.lotId, plate: '', ownerName: '', ownerPhone: '', paidUntil: '' });
     });
   };
   const open = (m: MonthlyBillItem) => { setEdit(m); setEf({ total: String(m.total), note: m.note ?? '', paid: m.paid }); setErr(''); };
@@ -778,14 +778,14 @@ export function MonthlyPage() {
         <table>
           <thead>
             <tr>
-              <th>Plate</th><th>Owner</th>{several && <th>Parking lot</th>}
+              <th>Plate</th><th>Owner</th><th>Phone</th>{several && <th>Parking lot</th>}
               <th className="num">Total</th><th>Status</th><th></th>
             </tr>
           </thead>
           <tbody>
             {(data?.items ?? []).map((m) => (
               <tr key={m.id}>
-                <td><b>{m.plate}</b></td><td>{m.ownerName ?? ''}</td>{several && <td>{m.lotName}</td>}
+                <td><b>{m.plate}</b></td><td>{m.ownerName ?? ''}</td><td>{m.ownerPhone ?? ''}</td>{several && <td>{m.lotName}</td>}
                 <td className="num">
                   <b>{money(m.total)}</b>
                   {m.edited && <div className="muted">edited (was {money(m.computed)})</div>}
@@ -814,6 +814,7 @@ export function MonthlyPage() {
           </Field>
           <Field label="Number plate"><input placeholder="Number plate" value={f.plate} onChange={(e) => setF({ ...f, plate: e.target.value })} required style={{ textTransform: 'uppercase', fontWeight: 800, letterSpacing: 1 }} /></Field>
           <Field label="Owner name (optional)"><input placeholder="Owner name" value={f.ownerName} onChange={(e) => setF({ ...f, ownerName: e.target.value })} /></Field>
+          <Field label="Owner phone (optional)"><input type="tel" placeholder="Phone number" value={f.ownerPhone} onChange={(e) => setF({ ...f, ownerPhone: e.target.value })} /></Field>
           <Field label="Paid until"><input type="date" value={f.paidUntil} onChange={(e) => setF({ ...f, paidUntil: e.target.value })} /></Field>
         </div>
         <button>Save</button>
