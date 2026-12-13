@@ -321,6 +321,7 @@ class AppState extends ChangeNotifier {
           ? [Payment((d['paidAmount'] ?? 0) as num, DateTime.parse(d['capturedAt'] as String).toLocal())]
           : <Payment>[],
       dayStart: day,
+      billedDays: (isMonthlyPlate(o.plate) || (d['parkingType'] ?? 'standard') == 'day') ? null : 1,
     );
   }
 
@@ -598,13 +599,19 @@ class AppState extends ChangeNotifier {
   }
 
   Quote _quoteAt(ParkSession s, DateTime at) =>
-      stayQuote(s.entryAt, at, s.size, s.rates ?? lot!.rates, parkingType: s.parkingType, monthly: s.monthly);
+      stayQuote(s.entryAt, at, s.size, s.rates ?? lot!.rates, parkingType: s.parkingType, monthly: s.monthly, billedDays: s.billedDays);
 
   /// A price quote that needs no internet (includes what is already paid and what is still owed).
   Quote localQuote(ParkSession s) {
     final q = _quoteAt(s, s.exitAt ?? DateTime.now());
     final b = q.amount - s.paidAmount;
     return Quote(q.minutes, q.blocks, q.ratePerBlock, q.amount, q.nextIncreaseAt, paidAmount: s.paidAmount, balance: b > 0 ? b : 0);
+  }
+
+  /// Bills one more day for a parked vehicle whose billed day has ended. Needs a connection.
+  Future<void> billAgain(ParkSession s) async {
+    await api.billAgain(s.id);
+    await refresh();
   }
 
   /// Records the cash received for a vehicle (parked or already gone) and settles what it owed.
