@@ -119,6 +119,15 @@ class ApiService {
     }
   }
 
+  /// Cash per 18-hour day between two dates (start of the first and of the last calendar day, in this phone's time).
+  Future<Map<String, dynamic>> cashDays(DateTime from, DateTime to, {String? lotId}) async {
+    final q = 'from=${Uri.encodeQueryComponent(from.toUtc().toIso8601String())}&to=${Uri.encodeQueryComponent(to.toUtc().toIso8601String())}${lotId != null ? '&lotId=${Uri.encodeQueryComponent(lotId)}' : ''}';
+    return Map<String, dynamic>.from(await _req('GET', '/api/cash-days?$q', retries: 2) as Map);
+  }
+
+  /// Bills one more day for a parked vehicle whose billed day has ended.
+  Future<void> billAgain(String id) async => _req('POST', '/api/sessions/$id/bill-again', body: <String, dynamic>{});
+
   Future<String?> photo(String id) async => (await _req('GET', '/api/sessions/$id', retries: 1) as Map)['photo'] as String?;
 
   /// `clientId` makes this safe to retry: the server keeps only the first copy.
