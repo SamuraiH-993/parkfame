@@ -66,7 +66,7 @@ export function stayFee(entryMs: number, endMs: number, size: Size, cfg: Rates, 
   if (monthly && parkingType !== 'day') {
     const minutes = Math.ceil((end - entryMs) / 60000);
     const nights = Math.max(1, Math.ceil(minutes / 1440));
-    return { minutes, blocks: nights, amount: nights * MONTHLY_NIGHT_RATE };
+    return { minutes, blocks: nights, amount: 0 }; // monthly vehicles are billed once a month (Monthly vehicles page)
   }
   return calcFee(entryMs, end, size, cfg, parkingType);
 }
