@@ -5,6 +5,7 @@ import '../app_state.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'cash_days_screen.dart';
 
 class AccountScreen extends StatelessWidget {
   const AccountScreen({super.key});
@@ -60,6 +61,18 @@ class AccountScreen extends StatelessWidget {
         if (s.isAdmin && s.allLots.length > 1) _lotPicker(s) else _tile(Icons.place_rounded, 'Parking lot', s.lot?.name ?? '-'),
         _tile(Icons.badge_rounded, 'Role', s.roleLabel),
         _tile(Icons.timer_rounded, 'Billing', '18 hours a day'),
+        if (s.isAdmin)
+          PfCard(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: EdgeInsets.zero,
+            child: ListTile(
+              leading: const Icon(Icons.event_note_rounded, color: Brand.accent),
+              title: const Text('Cash by day', style: TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: const Text('See the cash of any past day', style: TextStyle(color: Brand.muted, fontSize: 12)),
+              trailing: const Icon(Icons.chevron_right_rounded, color: Brand.muted),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const CashDaysScreen())),
+            ),
+          ),
         const SizedBox(height: 16),
         OutlinedButton.icon(
           onPressed: () => confirmSignOut(context),
