@@ -69,7 +69,28 @@ class _NotPaidScreenState extends State<NotPaidScreen> {
           else if (shown.isEmpty)
             const PfEmpty(Icons.search_off_rounded, 'No unpaid vehicle with that plate.')
           else
-            for (final x in shown) SessionTile(s: x, showDefaults: true),
+            for (final x in shown) ...[
+              SessionTile(s: x, showDefaults: true),
+              // the day that was billed has ended: nothing is billed automatically, so staff choose to bill again
+              if (x.canBillAgain)
+                PfCard(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  borderColor: Brand.warn.withValues(alpha: .5),
+                  child: Row(children: [
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        const Text('Bill another day', style: TextStyle(fontWeight: FontWeight.w700)),
+                        Text('Billed day ended ${fmtDateTime(x.billedUntil!)}', style: const TextStyle(color: Brand.muted, fontSize: 12)),
+                      ]),
+                    ),
+                    const SizedBox(width: 12),
+                    Switch(value: false, onChanged: (v) {
+                      if (v) confirmBillAgain(context, x);
+                    }),
+                  ]),
+                ),
+            ],
         ]),
       ),
     );
