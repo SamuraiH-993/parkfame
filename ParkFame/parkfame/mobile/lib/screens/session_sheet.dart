@@ -8,6 +8,31 @@ import '../theme.dart';
 import '../utils.dart';
 import '../widgets.dart';
 
+/// Asks before billing one more day for a vehicle whose billed day has ended (nothing is billed automatically).
+Future<void> confirmBillAgain(BuildContext context, ParkSession s) async {
+  final st = context.read<AppState>();
+  final rate = (s.rates ?? st.lot?.rates)?.rateFor(s.size) ?? (s.size == 'motorcycle' ? 1000 : 2000);
+  final messenger = ScaffoldMessenger.of(context);
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (d) => AlertDialog(
+      title: const Text('Bill another day?'),
+      content: Text('The billed day of ${s.plate} has ended. ${money(rate)} will be added to what it owes.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(d, true), child: Text('Bill ${money(rate)}')),
+      ],
+    ),
+  );
+  if (ok != true) return;
+  try {
+    await st.billAgain(s);
+    messenger.showSnackBar(SnackBar(content: Text('${s.plate} billed for another day (${money(rate)}).')));
+  } catch (e) {
+    messenger.showSnackBar(SnackBar(content: Text(e.toString())));
+  }
+}
+
 /// One vehicle in a list (Parked, Not paid, History).
 /// [showDefaults] = always show how many times this vehicle has defaulted (the Not paid screen); elsewhere the tag only
 /// appears from the second time.
@@ -260,8 +285,18 @@ class _SessionSheetState extends State<SessionSheet> {
         _line('Paid', money(s.paidAmount)),
         _line('Still owing', money(owing), color: owing > 0 ? Brand.danger : Brand.ok),
         if (q?.nextIncreaseAt != null && s.parkingType != 'day') _line('Next day starts', fmtDateTime(q!.nextIncreaseAt!)),
+        if (s.status == 'parked' && s.billedUntil != null) _line('Billed until', fmtDateTime(s.billedUntil!)),
         const SizedBox(height: 18),
         if (owing > 0) FilledButton.icon(onPressed: _busy ? null : () => _pay(st, s), icon: const Icon(Icons.payments_rounded), label: const Text('Receive payment')),
+        if (s.canBillAgain) ...[
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: _busy ? null : () => confirmBillAgain(context, s),
+            icon: const Icon(Icons.add_card_rounded),
+            label: const Text('Bill another day'),
+            style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52), foregroundColor: Brand.warn, side: const BorderSide(color: Brand.warn)),
+          ),
+        ],
         if (s.status == 'parked') ...[
           const SizedBox(height: 10),
           OutlinedButton.icon(
