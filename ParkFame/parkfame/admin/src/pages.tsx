@@ -67,8 +67,8 @@ export function DashboardPage() {
       <p className="sub" style={{ margin: '-4px 0 16px' }}>
         Today is the current 18-hour day{s.today.single
           ? (s.today.start && s.today.end
-            ? `: ${fmtDateTime(s.today.start)} to ${fmtDateTime(s.today.end)}`
-            : ': the last day has ended, so the figures are zero until the next check-in starts a new day')
+            ? `: ${fmtDateTime(s.today.start)} to ${fmtDateTime(s.today.end)}${Date.now() >= new Date(s.today.end).getTime() ? ' (the 18 hours are over; the figures stay until the last paid vehicle of this day leaves)' : ''}`
+            : ': the last day is over and no vehicle of it is left parked, so the figures are zero until the next check-in starts a new day')
           : ' of each parking lot'}. It starts when a vehicle is checked in, lasts 18 hours and is not tied to midnight.
       </p>
 
