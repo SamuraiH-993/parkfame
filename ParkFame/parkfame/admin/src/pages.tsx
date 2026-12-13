@@ -363,7 +363,7 @@ function BackdateModal({ lots, onClose, onDone }: { lots: Lot[]; onClose: () => 
           </Field>
         )}
         <VehiclePick value={size} onChange={setSize} />
-        <Field label="Number plate"><input placeholder="e.g. UBA 123X" value={f.plate} onChange={(e) => setF({ ...f, plate: e.target.value })} required minLength={3} style={{ textTransform: 'uppercase', fontWeight: 800, letterSpacing: 1 }} /></Field>
+        <Field label="Number plate"><input placeholder="e.g. UBA 123X" value={f.plate} onChange={(e) => setF({ ...f, plate: e.target.value })} required style={{ textTransform: 'uppercase', fontWeight: 800, letterSpacing: 1 }} /></Field>
         <Field label="First entered the parking" hint="Up to 400 days back."><input type="datetime-local" value={f.entry} min={minDate} max={localNow()} onChange={(e) => setF({ ...f, entry: e.target.value })} required /></Field>
         <div className="formgrid">
           <Field label="Owner name (optional)"><input placeholder="Owner name" value={f.ownerName} onChange={(e) => setF({ ...f, ownerName: e.target.value })} /></Field>
@@ -713,14 +713,26 @@ export function UsersPage() {
 }
 
 // ---------------------------------------------------------------- Monthly payers
-interface Monthly { id: string; lotId: string; lotName: string; plate: string; ownerName?: string | null; paidUntil?: string | null }
+interface MonthlyBillItem {
+  id: string; lotId: string; lotName: string; plate: string; ownerName?: string | null; paidUntil?: string | null;
+  computed: number; total: number; edited: boolean; note?: string | null; paid: boolean; paidAt?: string | null;
+}
+interface MonthlyBills { month: string; days: number; ratePerDay: number; computed: number; items: MonthlyBillItem[]; total: number; paidTotal: number }
+const thisMonth = () => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`; };
+const monthLabel = (m: string) => new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)) - 1, 1).toLocaleString('en-GB', { month: 'long', year: 'numeric' });
 
+/** Monthly vehicles: billed UGX 2,000 for every day of the month; the total of any month can be edited. */
 export function MonthlyPage() {
-  const { data: list, error, reload } = usePoll(() => api<Monthly[]>('/api/monthly'), 30_000);
   const { data: lots } = useLots();
+  const [lotId, setLotId] = useState('');
+  const [month, setMonth] = useState(thisMonth());
+  const { data, error, reload } = usePoll(
+    () => api<MonthlyBills>(`/api/monthly/bills?month=${month}${lotId ? `&lotId=${encodeURIComponent(lotId)}` : ''}`), 30_000, [month, lotId]);
   const [err, setErr] = useState('');
   const [f, setF] = useState({ lotId: '', plate: '', ownerName: '', paidUntil: '' });
-  const run = async (fn: () => Promise<unknown>) => { setErr(''); try { await fn(); reload(); } catch (x: any) { setErr(x.message); } };
+  const [edit, setEdit] = useState<MonthlyBillItem | null>(null);
+  const [ef, setEf] = useState({ total: '', note: '', paid: false });
+  const run = async (fn: () => Promise<unknown>) => { setErr(''); try { await fn(); reload(); return true; } catch (x: any) { setErr(x.message); return false; } };
   const add = (e: FormEvent) => {
     e.preventDefault();
     run(async () => {
@@ -730,38 +742,105 @@ export function MonthlyPage() {
       setF({ lotId: f.lotId, plate: '', ownerName: '', paidUntil: '' });
     });
   };
+  const open = (m: MonthlyBillItem) => { setEdit(m); setEf({ total: String(m.total), note: m.note ?? '', paid: m.paid }); setErr(''); };
+  const save = async (reset = false) => {
+    if (!edit || !data) return;
+    const n = Number(ef.total);
+    if (!reset && (!Number.isFinite(n) || n < 0)) { setErr('Enter a total of 0 or more.'); return; }
+    const total = reset || n === edit.computed ? null : Math.round(n);
+    const ok = await run(() => api(`/api/monthly/${edit.id}/bill`, { method: 'POST', body: JSON.stringify({ month, total, note: ef.note.trim() || null, paid: ef.paid }) }));
+    if (ok) setEdit(null);
+  };
+  const several = !lotId && (lots?.length ?? 0) > 1;
   return (
     <>
-      <PageHead title="Monthly payers" sub="Cars that pay UGX 2,000 per night" />
+      <PageHead title="Monthly vehicles" sub={data ? `${monthLabel(month)}: ${data.days} days x UGX ${data.ratePerDay.toLocaleString('en-US')} = ${money(data.computed)} per vehicle` : 'Cars billed UGX 2,000 for every day of the month'}>
+        <LotSelect lots={lots} value={lotId} onChange={setLotId} />
+      </PageHead>
       <Err msg={error || err} />
+      <div className="card" style={{ marginBottom: 16 }}>
+        <div className="row" style={{ marginBottom: 0 }}>
+          <Field label="Month"><input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} /></Field>
+        </div>
+        <p className="sub" style={{ margin: '10px 0 0' }}>
+          Each vehicle is billed for every day of the month. If a car did not stay on some days, open it and edit the total. Visits of monthly vehicles are not charged per visit.
+        </p>
+      </div>
+      {data && (
+        <div className="grid">
+          <Stat icon="cash" label={`Billed for ${monthLabel(month)}`} value={money(data.total)} tone="accent" />
+          <Stat icon="check" label="Paid" value={money(data.paidTotal)} />
+          <Stat icon="alert" label="Still to pay" value={money(data.total - data.paidTotal)} tone={data.total - data.paidTotal > 0 ? 'warn' : undefined} />
+          <Stat icon="car" label="Vehicles" value={data.items.length} />
+        </div>
+      )}
+      <div className="card pad0 wrap" style={{ marginBottom: 16 }}>
+        <table>
+          <thead>
+            <tr>
+              <th>Plate</th><th>Owner</th>{several && <th>Parking lot</th>}
+              <th className="num">Total</th><th>Status</th><th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {(data?.items ?? []).map((m) => (
+              <tr key={m.id}>
+                <td><b>{m.plate}</b></td><td>{m.ownerName ?? ''}</td>{several && <td>{m.lotName}</td>}
+                <td className="num">
+                  <b>{money(m.total)}</b>
+                  {m.edited && <div className="muted">edited (was {money(m.computed)})</div>}
+                  {m.note && <div className="muted">{m.note}</div>}
+                </td>
+                <td>{m.paid ? <Tag tone="ok">Paid</Tag> : <Tag tone="warn">Not paid</Tag>}</td>
+                <td>
+                  <div className="btnrow" style={{ margin: 0 }}>
+                    <button className="outline small" onClick={() => open(m)}>Edit bill</button>
+                    <button className="danger small" onClick={() => { if (confirm(`Remove ${m.plate} from the monthly vehicles?`)) run(() => api(`/api/monthly/${m.id}`, { method: 'DELETE' })); }}>Remove</button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {data && !data.items.length && <Empty icon="calendar" text="No monthly vehicles yet." />}
+      </div>
       <form className="card" onSubmit={add}>
-        <div className="cardhead"><h3>Add or renew a monthly payer</h3></div>
+        <div className="cardhead"><h3>Add or renew a monthly vehicle</h3></div>
         <div className="formgrid">
           <Field label="Parking lot">
             <select value={f.lotId} onChange={(e) => setF({ ...f, lotId: e.target.value })} required>
               <option value="">Choose lot</option>{(lots ?? []).map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
             </select>
           </Field>
-          <Field label="Number plate"><input placeholder="Number plate" value={f.plate} onChange={(e) => setF({ ...f, plate: e.target.value })} required /></Field>
+          <Field label="Number plate"><input placeholder="Number plate" value={f.plate} onChange={(e) => setF({ ...f, plate: e.target.value })} required style={{ textTransform: 'uppercase', fontWeight: 800, letterSpacing: 1 }} /></Field>
           <Field label="Owner name (optional)"><input placeholder="Owner name" value={f.ownerName} onChange={(e) => setF({ ...f, ownerName: e.target.value })} /></Field>
           <Field label="Paid until"><input type="date" value={f.paidUntil} onChange={(e) => setF({ ...f, paidUntil: e.target.value })} /></Field>
         </div>
         <button>Save</button>
       </form>
-      <div className="card pad0 wrap">
-        <table>
-          <thead><tr><th>Plate</th><th>Owner</th><th>Parking lot</th><th>Paid until</th><th></th></tr></thead>
-          <tbody>
-            {(list ?? []).map((m) => (
-              <tr key={m.id}>
-                <td><b>{m.plate}</b></td><td>{m.ownerName ?? ''}</td><td>{m.lotName}</td><td className="num l">{m.paidUntil ? fmtDateTime(m.paidUntil) : 'No end date'}</td>
-                <td><button className="danger small" onClick={() => { if (confirm(`Remove ${m.plate}?`)) run(() => api(`/api/monthly/${m.id}`, { method: 'DELETE' })); }}>Remove</button></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {list && !list.length && <Empty icon="calendar" text="No monthly payers yet." />}
-      </div>
+      {edit && data && (
+        <Modal title={`Bill for ${edit.plate}`} onClose={() => setEdit(null)}>
+          <p className="sub" style={{ marginTop: -8, marginBottom: 14 }}>
+            {monthLabel(month)}: {data.days} days x UGX {data.ratePerDay.toLocaleString('en-US')} = {money(edit.computed)}
+          </p>
+          <Err msg={err} />
+          <Field label="Total for the month (UGX)">
+            <input type="number" min={0} value={ef.total} onChange={(e) => setEf({ ...ef, total: e.target.value })} />
+          </Field>
+          <Field label="Reason for the change (optional)">
+            <input placeholder="e.g. the car was away for 3 days" value={ef.note} onChange={(e) => setEf({ ...ef, note: e.target.value })} maxLength={200} />
+          </Field>
+          <label className="check" style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '8px 0 16px' }}>
+            <input type="checkbox" checked={ef.paid} onChange={(e) => setEf({ ...ef, paid: e.target.checked })} style={{ width: 'auto' }} />
+            This month has been paid
+          </label>
+          <div className="btnrow">
+            <button onClick={() => save()}>Save</button>
+            <button className="outline" onClick={() => save(true)}>Reset to {money(edit.computed)}</button>
+            <button className="ghost" onClick={() => setEdit(null)}>Cancel</button>
+          </div>
+        </Modal>
+      )}
     </>
   );
 }
