@@ -29,6 +29,7 @@ function scopeText(user: { lotIds?: string[] | null } | null, lots: Lot[] | null
 interface Stats {
   parkedNow: number; checkInsToday: number; checkOutsToday: number; manualEntriesToday: number;
   revenueToday: number; revenue7d: number;
+  today: { single: boolean; start: string | null; end: string | null };
   series: { date: string; revenue: number }[];
   byAttendant: { name: string; cars: number; revenue: number }[];
   occupancy: { lotId: string; name: string; capacity: number; parked: number }[];
@@ -61,8 +62,15 @@ export function DashboardPage() {
         <Stat icon="logout" label="Left today" value={s.checkOutsToday} />
         <Stat icon="edit" label="Manual entries today" value={s.manualEntriesToday} tone={s.manualEntriesToday > 0 ? 'warn' : undefined} />
         <Stat icon="cash" label="Cash today" value={money(s.revenueToday)} tone="accent" />
-        <Stat icon="cash" label="Cash (7 days)" value={money(s.revenue7d)} />
+        <Stat icon="cash" label="Cash (last 7 days)" value={money(s.revenue7d)} />
       </div>
+      <p className="sub" style={{ margin: '-4px 0 16px' }}>
+        Today is the current 18-hour day{s.today.single
+          ? (s.today.start && s.today.end
+            ? `: ${fmtDateTime(s.today.start)} to ${fmtDateTime(s.today.end)}`
+            : ': the last day has ended, so the figures are zero until the next check-in starts a new day')
+          : ' of each parking lot'}. It starts when a vehicle is checked in, lasts 18 hours and is not tied to midnight.
+      </p>
 
       <div className="card">
         <div className="cardhead">
@@ -95,12 +103,12 @@ export function DashboardPage() {
       </div>
 
       <div className="card">
-        <div className="cardhead"><h3>Cash per day (last 7 days)</h3></div>
+        <div className="cardhead"><h3>Cash per 18-hour day (last 7 days)</h3></div>
         <div className="bars">
           {s.series.map((d) => (
             <div className="barcol" key={d.date} title={money(d.revenue)}>
               <div className="stack"><div className="bar" style={{ height: `${(d.revenue / max) * 100}%` }} /></div>
-              {d.date.slice(5)}
+              {d.date}
             </div>
           ))}
         </div>
