@@ -37,7 +37,7 @@ int _ceilDiv(int a, int b) => a <= 0 ? 0 : (a + b - 1) ~/ b;
 
 /// Same rules as the server (backend/src/billing.ts), so the phone can show a price without internet.
 /// A vehicle's day starts the moment it is checked in and lasts 18 hours (no grace period): after 18 hours a new day
-/// starts for that vehicle and is charged again. Day parking = flat 1,000. Monthly cars pay 2,000 for every started night.
+/// starts for that vehicle and is charged again. Day parking = flat 1,000. Monthly cars owe nothing per visit (they are billed per month).
 /// For the first 30 days every day is 18 hours. After 30 days the days become 24 hours.
 const int dayMinutes = 18 * 60;
 const int longStayMinutes = 30 * 1440;
@@ -50,7 +50,7 @@ Quote stayQuote(DateTime entry, DateTime end, String size, Rates rates, {String 
 
   if (monthly) {
     final int nights = max<int>(1, _ceilDiv(minutes, 1440));
-    return Quote(minutes, nights, 2000, nights * 2000, entry.add(Duration(days: nights)));
+    return Quote(minutes, nights, 0, 0, null); // monthly vehicles are billed once a month (Account > Monthly vehicles), not per visit
   }
 
   final rate = rates.rateFor(size);
