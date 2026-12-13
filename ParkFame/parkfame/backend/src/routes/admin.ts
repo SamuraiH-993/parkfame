@@ -210,7 +210,7 @@ r.get('/stats', requireAdmin, asyncH(async (req, res) => {
   const off = Number(process.env.TZ_OFFSET_HOURS ?? 3) * 3600_000;
   const DAY = 86400_000;
   const dayStart = Math.floor((Date.now() + off) / DAY) * DAY - off;
-  const weekStart = dayStart - 6 * DAY;
+  const recentFrom = Date.now() - 14 * DAY; // enough history for the last 7 eighteen-hour days of every lot
   const lotId = (req.query.lotId as string | undefined) || undefined;
   const scope = lotScope(req.user!);
   if (lotId && !canAccessLot(req.user!, lotId)) throw new HttpError(403, 'You do not manage that parking lot');
@@ -219,15 +219,15 @@ r.get('/stats', requireAdmin, asyncH(async (req, res) => {
   // Demand = how many vehicles were recorded over a period (back-dated vehicles are counted on the date they entered)
   const demandDays = Math.min(365, Math.max(1, Math.round(Number(req.query.days ?? 30)) || 30));
 
-  const out = await cached(`stats|${scope ? scope.join(',') : '*'}|${lotId ?? ''}|${demandDays}`, 30 * 60_000, async () => {
+  const out = await cached(`stats|${scope ? scope.join(',') : '*'}|${lotId ?? ''}|${demandDays}`, 60_000, async () => {
     const demandStart = dayStart - (demandDays - 1) * DAY;
     const [lotsAll, parkedAll, exitedAll, entriesAll, paymentsAll, demandAll] = await Promise.all([
       rows('select id, name, capacity, day_start from lots'),
       rows(`select lot_id from sessions where status = 'parked'`),
-      rows(`select lot_id, entry_at, day_start, exit_at, amount, paid_amount, checked_out_by from sessions where exit_at >= $1`, [new Date(weekStart)]),
-      rows('select lot_id, plate_source from sessions where entry_at >= $1', [new Date(dayStart)]),
-      rows('select * from payments where at >= $1', [new Date(weekStart)]),
-      rows('select lot_id, size, backdated, entry_at from sessions where entry_at >= $1', [new Date(demandStart)]),
+      rows(`select lot_id, entry_at, day_start, exit_at, amount, paid_amount, checked_out_by from sessions where exit_at >= $1`, [new Date(recentFrom)]),
+      rows('select lot_id, plate_source, entry_at, day_start from sessions where entry_at >= $1', [new Date(recentFrom)]),
+      rows('select * from payments where at >= $1', [new Date(recentFrom)]),
+      rows('select lot_id, size, backdated, entry_at, day_start from sessions where entry_at >= $1', [new Date(demandStart)]),
     ]);
     const parked = parkedAll.filter(keep);
     const lotDocs = lotsAll.filter((l) => inScope(l.id));
@@ -248,11 +248,36 @@ r.get('/stats', requireAdmin, asyncH(async (req, res) => {
       }
     }
 
-    // chart: one bar per calendar date, adding up the days that STARTED on that date
+    // "Today" = the current 18-hour day of each lot: the latest day that was started, for as long as its 18 hours run
+    // (when they end it resets; the next check-in starts a new day). Every "today" figure below (cash, check-ins, left, manual entries) uses it, in the same way as the app.
+    const latest = new Map<string, number>();
+    for (const l of lotDocs) if (l.day_start) latest.set(l.id, (l.day_start as Date).getTime());
+    for (const c of cash) if (c.day > (latest.get(c.lotId) ?? 0)) latest.set(c.lotId, c.day);
+    const lotsInView = lotDocs.filter((l) => !lotId || l.id === lotId);
+    // A day only counts as "today" while its 18 hours are running. The moment they end, every "today" figure of that lot
+    // goes back to zero; the next check-in then starts a new day.
+    const nowMs = Date.now();
+    const active = new Map<string, number>();
+    for (const [k, v] of latest) if (nowMs < v + 18 * 3600_000) active.set(k, v);
+
+    // chart: one bar per 18-hour day (the latest 7 days of each lot; with several lots, bar N adds up every lot's Nth latest day)
+    const daysByLot = new Map<string, number[]>();
+    for (const l of lotsInView) {
+      daysByLot.set(l.id, [...new Set(cash.filter((c) => c.lotId === l.id).map((c) => c.day))].sort((x, y) => y - x));
+    }
+    const fmtDay = (t: number) => { const iso = new Date(t + off).toISOString(); return `${iso.slice(5, 10)}\n${iso.slice(11, 16)}`; };
     const series = Array.from({ length: 7 }, (_, i) => {
-      const start = weekStart + i * DAY;
-      const inDay = cash.filter((c) => c.day >= start && c.day < start + DAY);
-      return { date: new Date(start + off).toISOString().slice(0, 10), revenue: inDay.reduce((s, c) => s + c.amount, 0), count: inDay.length };
+      const idx = 6 - i; // 0 = the latest day
+      let revenue = 0; let count = 0; let label = '';
+      for (const l of lotsInView) {
+        const d = (daysByLot.get(l.id) ?? [])[idx];
+        if (d === undefined) continue;
+        const items = cash.filter((c) => c.lotId === l.id && c.day === d);
+        revenue += items.reduce((s, c) => s + c.amount, 0); count += items.length;
+        if (!label) label = lotsInView.length === 1 ? fmtDay(d) : '';
+      }
+      if (!label) label = idx === 0 ? 'Latest day' : `${idx} days ago`;
+      return { date: label, revenue, count };
     });
 
     // Demand: vehicles per day (or per week for long periods), split into cars and motorcycles
@@ -263,7 +288,9 @@ r.get('/stats', requireAdmin, asyncH(async (req, res) => {
       date: new Date(demandStart + i * bucketDays * DAY + off).toISOString().slice(0, 10), cars: 0, motorcycles: 0,
     }));
     for (const x of demand) {
-      const i = Math.min(bucketCount - 1, Math.max(0, Math.floor(((x.entry_at as Date).getTime() - demandStart) / (bucketDays * DAY))));
+      // a vehicle counts on the date of the 18-hour day it was logged in (back-dated ones on the day they first entered)
+      const t = ((bucketDays === 1 ? (x.day_start ?? x.entry_at) : x.entry_at) as Date).getTime();
+      const i = Math.min(bucketCount - 1, Math.max(0, Math.floor((t - demandStart) / (bucketDays * DAY))));
       if (x.size === 'motorcycle') demandSeries[i].motorcycles += 1; else demandSeries[i].cars += 1;
     }
     const demandCars = demand.filter((x) => x.size !== 'motorcycle').length;
@@ -277,13 +304,10 @@ r.get('/stats', requireAdmin, asyncH(async (req, res) => {
       perDay: Math.round((demand.length / demandDays) * 10) / 10,
       series: demandSeries,
     };
-    const checkOutsToday = exited.filter((d) => (d.exit_at as Date).getTime() >= dayStart).length;
-
-    // "Today" = the latest 18-hour day of each lot (it stays until the next vehicle starts a new day)
-    const latest = new Map<string, number>();
-    for (const l of lotDocs) if (l.day_start) latest.set(l.id, (l.day_start as Date).getTime());
-    for (const c of cash) if (c.day > (latest.get(c.lotId) ?? 0)) latest.set(c.lotId, c.day);
-    const current = cash.filter((c) => c.day === latest.get(c.lotId));
+    const dayOf = (lot: string) => active.get(lot);
+    const checkOutsToday = exited.filter((d) => dayOf(d.lot_id) !== undefined && (d.exit_at as Date).getTime() >= (dayOf(d.lot_id) as number)).length;
+    const todayEntries = entries.filter((d) => dayOf(d.lot_id) !== undefined && ((d.day_start ?? d.entry_at) as Date).getTime() === dayOf(d.lot_id));
+    const current = cash.filter((c) => active.get(c.lotId) !== undefined && c.day === active.get(c.lotId));
     const revenueToday = current.reduce((s, c) => s + c.amount, 0);
 
     // Cash received per attendant for the current day (for reconciliation)
@@ -296,12 +320,17 @@ r.get('/stats', requireAdmin, asyncH(async (req, res) => {
 
     return {
       parkedNow: parked.length,
-      checkInsToday: entries.length,
+      checkInsToday: todayEntries.length,
       checkOutsToday,
-      manualEntriesToday: entries.filter((d) => d.plate_source === 'manual').length,
+      manualEntriesToday: todayEntries.filter((d) => d.plate_source === 'manual').length,
+      today: (() => {
+        const single = lotsInView.length === 1;
+        const t = single ? active.get(lotsInView[0].id) : undefined; // undefined once the 18 hours are over
+        return { single, start: t ? new Date(t).toISOString() : null, end: t ? new Date(t + 18 * 3600_000).toISOString() : null };
+      })(),
       byAttendant,
       revenueToday,
-      revenue7d: series.reduce((s, d) => s + d.revenue, 0),
+      revenue7d: series.reduce((s, d) => s + d.revenue, 0), // the last 7 eighteen-hour days
       series,
       demand: demandOut,
       occupancy: lotDocs.map((l) => ({
