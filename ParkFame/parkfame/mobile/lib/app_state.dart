@@ -9,8 +9,6 @@ import 'offline.dart';
 import 'utils.dart';
 
 /// What happened when a car was checked out.
-/// A "day" is an 18-hour window that starts when a vehicle is logged in (it does not follow midnight).
-const Duration dayLength = Duration(hours: 18);
 
 class PayOutcome {
   final num amount;
@@ -61,8 +59,8 @@ class AppState extends ChangeNotifier {
   bool loading = false;
   String? error;
   Timer? _timer;
-  Timer? _dayTimer; // re-draws the screens the moment the current 18-hour day ends
-  bool _dayEnded = false;
+  Timer? _dayTimer; // re-draws the screens the moment a new session (8 PM) or the end of one (1 PM) is reached
+  int _windowKey = sessionDayStart(DateTime.now()).millisecondsSinceEpoch;
   bool _refreshing = false;
 
   String get name => (me?['name'] ?? '') as String;
@@ -79,26 +77,14 @@ class AppState extends ChangeNotifier {
   String _photoName(PendingOp o) => _k('photo_${o.id}.jpg');
 
   // ---- what the screens show: server data + things still waiting on this phone -------------------------------
-  /// Start of the latest 18-hour day among the records received from the server.
-  DateTime? _latestServerDay() {
-    DateTime? best;
-    for (final s in [..._serverParked, ..._serverHistory, ..._serverUnpaid]) {
-      final d = s.dayStart ?? s.entryAt;
-      if (best == null || d.isAfter(best)) best = d;
-    }
-    return best;
-  }
-
-  /// Check-ins saved on this phone that are waiting for a connection. They get their day with the same rule as the
-  /// server (the first vehicle after a day has ended starts a new day); the server confirms it when it receives them.
+  /// Check-ins saved on this phone that are waiting for a connection. They get their session by the same rule as the
+  /// server (8 PM to 1 PM the next day); the server confirms it when it receives them.
   List<ParkSession> get _localCheckIns {
     final out = <ParkSession>[];
-    var cur = _latestServerDay();
     for (final o in pending) {
       if (o.type != 'checkin' || lot == null || o.data['lotId'] != lot!.id || _serverParked.any((s) => s.id == o.sessionId)) continue;
       final entry = DateTime.parse((o.data['entryAt'] ?? o.data['capturedAt']) as String).toLocal();
-      if (cur == null || !entry.isBefore(cur.add(dayLength))) cur = entry;
-      out.add(_localSession(o, cur ?? entry));
+      out.add(_localSession(o, sessionDayStart(entry)));
     }
     return out;
   }
@@ -175,17 +161,16 @@ class AppState extends ChangeNotifier {
     return _owedCache![normPlate(plate)] ?? 0;
   }
 
-  /// What the Parked screen shows. Once a day (18 hours) is over, vehicles of that day that still owe money are only
-  /// shown on the Not Paid screen, which leaves the Parked screen free for the new day. Vehicles that are up to date
+  /// What the Parked screen shows. Once a session (8 PM to 1 PM) is over, vehicles of that session that still owe money
+  /// are only shown on the Not Paid screen, which leaves the Parked screen free for the new session. Vehicles that are up to date
   /// with their payments stay listed for as long as they are parked.
   List<ParkSession> get parkedScreen {
     final cached = _parkedScreenCache;
     if (cached != null) return cached;
     final day = _runningDayStart;
-    final running = day != null;
     return _parkedScreenCache = parked.where((s) {
       if (balanceOf(s) <= 0) return true;
-      return running && (s.dayStart ?? s.entryAt).isAtSameMomentAs(day!);
+      return (s.dayStart ?? s.entryAt).isAtSameMomentAs(day);
     }).toList();
   }
 
@@ -233,47 +218,23 @@ class AppState extends ChangeNotifier {
     return _historyCache = out;
   }
 
-  /// Start of the latest 18-hour day that was ever started (it may already be over).
-  DateTime? get _latestDayStart {
-    DateTime? best;
-    for (final s in [...parked, ...history, ..._serverUnpaid]) {
-      final d = s.dayStart ?? s.entryAt;
-      if (best == null || d.isAfter(best)) best = d;
-    }
-    return best;
+  /// The session that is running now, or the one that starts at 8 PM tonight (between 1 PM and 8 PM).
+  DateTime get _runningDayStart => sessionDayStart(DateTime.now());
+
+  /// Start of the current session ("today"). It is the running session, except that the session before it stays
+  /// "today" for as long as any of its paid vehicles is still on the Parked screen. Once the last one has left, every
+  /// "today" figure moves on to the running session.
+  DateTime get currentDayStart {
+    final running = _runningDayStart;
+    final prev = sessionDayStart(running.subtract(const Duration(hours: 12)));
+    final holds = parked.any((s) => (s.dayStart ?? s.entryAt).isAtSameMomentAs(prev) && balanceOf(s) <= 0);
+    return holds ? prev : running;
   }
 
-  /// The latest 18-hour day, only while its 18 hours are running (the Parked screen uses this).
-  DateTime? get _runningDayStart {
-    final d = _latestDayStart;
-    if (d == null || !DateTime.now().isBefore(d.add(dayLength))) return null;
-    return d;
-  }
-
-  /// Start of the current session ("today"). A session stays "today" until its vehicles have left the Parked screen:
-  /// the previous session while any of its paid vehicles is still parked, otherwise the latest session while its 18 hours
-  /// run (and after that while its paid vehicles are still parked). Then every "today" figure is zero and the next
-  /// check-in starts a new day.
-  DateTime? get currentDayStart {
-    final d = _latestDayStart;
-    if (d == null) return null;
-    bool holdsParkedScreen(DateTime day) => parked.any((s) => (s.dayStart ?? s.entryAt).isAtSameMomentAs(day) && balanceOf(s) <= 0);
-    // The session before the latest one stays "today" while its paid vehicles are still on the Parked screen.
-    DateTime? prev;
-    for (final s in [...parked, ...history, ..._serverUnpaid]) {
-      final x = s.dayStart ?? s.entryAt;
-      if (x.isBefore(d) && (prev == null || x.isAfter(prev))) prev = x;
-    }
-    if (prev != null && holdsParkedScreen(prev)) return prev;
-    if (_runningDayStart != null) return d;
-    return holdsParkedScreen(d) ? d : null;
-  }
-
-  /// The day's total: only cash actually RECEIVED, for the vehicles logged in during the current 18-hour day.
+  /// The day's total: only cash actually RECEIVED, for the vehicles logged in during the current session.
   /// A vehicle that has not paid is on the Not Paid list; once it is paid its money counts in the day it was logged in.
   num get collectedToday {
     final day = currentDayStart;
-    if (day == null) return 0;
     final seen = <String>{};
     num sum = 0;
     for (final s in [...parked, ...history, ..._serverUnpaid.map(_overlay)]) {
@@ -283,21 +244,20 @@ class AppState extends ChangeNotifier {
     return sum;
   }
 
-  /// Vehicles of the current 18-hour session (the ones logged in during it) that have left, whenever they left.
+  /// Vehicles of the current session (the ones logged in during it) that have left, whenever they left.
   /// Same session as Cash today, so the two always line up.
   int get checkOutsToday {
     final day = currentDayStart;
-    if (day == null) return 0;
     return history.where((s) => s.exitAt != null && (s.dayStart ?? s.entryAt).isAtSameMomentAs(day)).length;
   }
 
-  /// "12 Dec, 06:46 - 13 Dec, 00:46": the 18-hour day that Cash today, Parked and Left today belong to.
+  /// "13 Dec, 20:00 - 14 Dec, 13:00": the session that Cash today, Parked and Left today belong to.
   String? get dayWindowLabel {
     final day = currentDayStart;
-    if (day == null) return 'Day ended. A new day starts with the next check-in.';
-    final end = day.add(dayLength);
-    final over = !DateTime.now().isBefore(end);
-    return '${fmtDateTime(day)} - ${fmtDateTime(end)}${over ? ' (18 hours over, vehicles still parked)' : ''}';
+    final end = sessionDayEnd(day);
+    final now = DateTime.now();
+    final note = !now.isBefore(end) ? ' (session over, vehicles still parked)' : (now.isBefore(day) ? ' (starts at 8 PM)' : '');
+    return '${fmtDateTime(day)} - ${fmtDateTime(end)}$note';
   }
 
   ParkSession _localSession(PendingOp o, DateTime day) {
@@ -338,10 +298,9 @@ class AppState extends ChangeNotifier {
     _timer = Timer.periodic(const Duration(seconds: 30), (_) => refresh());
     _dayTimer?.cancel();
     _dayTimer = Timer.periodic(const Duration(seconds: 5), (_) {
-      final d = _latestDayStart;
-      final ended = d != null && !DateTime.now().isBefore(d.add(dayLength));
-      if (ended != _dayEnded) {
-        _dayEnded = ended;
+      final key = sessionDayStart(DateTime.now()).millisecondsSinceEpoch;
+      if (key != _windowKey) {
+        _windowKey = key;
         notifyListeners();
       }
     });
