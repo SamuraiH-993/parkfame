@@ -65,11 +65,11 @@ export function DashboardPage() {
         <Stat icon="cash" label="Cash (last 7 days)" value={money(s.revenue7d)} />
       </div>
       <p className="sub" style={{ margin: '-4px 0 16px' }}>
-        Today is the current 18-hour day{s.today.single
+        Today is the current session{s.today.single
           ? (s.today.start && s.today.end
-            ? `: ${fmtDateTime(s.today.start)} to ${fmtDateTime(s.today.end)}${Date.now() >= new Date(s.today.end).getTime() ? ' (the 18 hours are over; the figures stay until the last paid vehicle of this day leaves)' : ''}`
-            : ': the last day is over and no vehicle of it is left parked, so the figures are zero until the next check-in starts a new day')
-          : ' of each parking lot'}. It starts when a vehicle is checked in, lasts 18 hours and is not tied to midnight.
+            ? `: ${fmtDateTime(s.today.start)} to ${fmtDateTime(s.today.end)}${Date.now() >= new Date(s.today.end).getTime() ? ' (the session is over; the figures stay until the last paid vehicle of it leaves)' : ''}`
+            : '')
+          : ' of each parking lot'}. A session starts at 8 PM and ends at 1 PM the next day, so every check-in made in that time, even at 1 AM, counts in the same session.
       </p>
 
       <div className="card">
@@ -103,7 +103,7 @@ export function DashboardPage() {
       </div>
 
       <div className="card">
-        <div className="cardhead"><h3>Cash per 18-hour day (last 7 days)</h3></div>
+        <div className="cardhead"><h3>Cash per session (last 7 days)</h3></div>
         <div className="bars">
           {s.series.map((d) => (
             <div className="barcol" key={d.date} title={money(d.revenue)}>
@@ -180,7 +180,7 @@ export function CashDaysPage() {
         <LotSelect lots={lots} value={lotId} onChange={setLotId} />
       </PageHead>
       <p className="sub" style={{ margin: '-4px 0 16px' }}>
-        A day is an 18-hour session that starts with its first check-in, so it is listed under the date it started. Its cash is the money for the vehicles checked in during it.
+        A day is a session from 8 PM to 1 PM the next day, so it is listed under the date it started. Its cash is the money for the vehicles checked in during it.
       </p>
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="row" style={{ marginBottom: 0 }}>
@@ -207,7 +207,7 @@ export function CashDaysPage() {
             <table>
               <thead>
                 <tr>
-                  <th>Day (18 hours)</th>{several && <th>Parking lot</th>}
+                  <th>Session (8 PM - 1 PM)</th>{several && <th>Parking lot</th>}
                   <th className="num">Check-ins</th><th className="num">Left</th><th className="num">Cash</th>
                 </tr>
               </thead>
