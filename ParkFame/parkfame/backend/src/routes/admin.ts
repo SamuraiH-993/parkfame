@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { createAuthUser, deleteAuthUser, updateAuthUser } from '../supabase';
 import { json, pool, row, rows, tx, update } from '../db';
 import { applyFixedRates, defaultRates, sessionFee } from '../billing';
+import { SESSION_MS, sessionDayStart } from '../lib/days';
 import { cached, clearCache } from '../lib/cache';
 import { canAccessLot, forgetUser, isSuperAdmin, lotScope, requireAdmin, requireSuperAdmin } from '../middleware';
 import { activityDto, asyncH, HttpError, logAdmin, serialize } from '../lib/util';
@@ -210,7 +211,7 @@ r.get('/stats', requireAdmin, asyncH(async (req, res) => {
   const off = Number(process.env.TZ_OFFSET_HOURS ?? 3) * 3600_000;
   const DAY = 86400_000;
   const dayStart = Math.floor((Date.now() + off) / DAY) * DAY - off;
-  const recentFrom = Date.now() - 14 * DAY; // enough history for the last 7 eighteen-hour days of every lot
+  const recentFrom = Date.now() - 14 * DAY; // enough history for the last 7 sessions of every lot
   const lotId = (req.query.lotId as string | undefined) || undefined;
   const scope = lotScope(req.user!);
   if (lotId && !canAccessLot(req.user!, lotId)) throw new HttpError(403, 'You do not manage that parking lot');
@@ -234,8 +235,8 @@ r.get('/stats', requireAdmin, asyncH(async (req, res) => {
     const exited = exitedAll.filter(keep);
     const entries = entriesAll.filter(keep);
 
-    // Money = cash actually received (the `payments` records made at check-in or later). It counts in the 18-hour DAY the
-    // vehicle was logged in (a day starts when a vehicle is logged in; see lib/days.ts), not on the day it was received.
+    // Money = cash actually received (the `payments` records made at check-in or later). It counts in the SESSION the
+    // vehicle was checked in during (8 PM to 1 PM, see lib/days.ts), not on the day it was received.
     // Older records from before payment moved to check-in (no paid_amount) count in full in their vehicle's day.
     type Cash = { lotId: string; day: number; amount: number; uid: string; name: string };
     const cash: Cash[] = [];
@@ -248,31 +249,20 @@ r.get('/stats', requireAdmin, asyncH(async (req, res) => {
       }
     }
 
-    // "Today" = the current 18-hour day of each lot: the latest day that was started, for as long as its 18 hours run
-    // (when they end it resets; the next check-in starts a new day). Every "today" figure below (cash, check-ins, left, manual entries) uses it, in the same way as the app.
-    const latest = new Map<string, number>();
-    for (const l of lotDocs) if (l.day_start) latest.set(l.id, (l.day_start as Date).getTime());
-    for (const c of cash) if (c.day > (latest.get(c.lotId) ?? 0)) latest.set(c.lotId, c.day);
+    // "Today" = the current session (8 PM to 1 PM the next day). Every "today" figure below (cash, check-ins, left, manual
+    // entries) belongs to it, in the same way as in the app. The session before stays "today" for as long as one of its paid
+    // vehicles is still on the Parked screen (unpaid ones move to the Not paid list when the session ends).
     const lotsInView = lotDocs.filter((l) => !lotId || l.id === lotId);
-    // A day counts as "today" while its 18 hours run and, after that, until none of its vehicles is left on the Parked
-    // screen. Then every "today" figure of that lot goes back to zero; the next check-in starts a new day.
     const nowMs = Date.now();
-    const active = new Map<string, number>();
-    // After the 18 hours end, the session still counts as today for as long as one of its vehicles is still parked and
-    // fully paid (it is still on the Parked screen); unpaid ones move to the Not paid list when the 18 hours end.
+    const thisSession = sessionDayStart(nowMs);
+    const lastSession = thisSession - DAY;
     const stillParked = (lot: string, day: number) => parkedAll.some((p) =>
       p.lot_id === lot && ((p.day_start ?? p.entry_at) as Date).getTime() === day &&
       sessionFee(p, nowMs).amount - (p.paid_amount ?? 0) <= 0);
-    // The session before the latest one stays "today" while its paid vehicles are still on the Parked screen.
-    const dayTimes = (lot: string) => [...entriesAll, ...parkedAll].filter((d) => d.lot_id === lot).map((d) => ((d.day_start ?? d.entry_at) as Date).getTime());
-    for (const [k, v] of latest) {
-      const before = dayTimes(k).filter((t) => t < v);
-      const prev = before.length ? Math.max(...before) : undefined;
-      if (prev !== undefined && stillParked(k, prev)) active.set(k, prev);
-      else if (nowMs < v + 18 * 3600_000 || stillParked(k, v)) active.set(k, v);
-    }
+    const active = new Map<string, number>();
+    for (const l of lotDocs) active.set(l.id, stillParked(l.id, lastSession) ? lastSession : thisSession);
 
-    // chart: one bar per 18-hour day (the latest 7 days of each lot; with several lots, bar N adds up every lot's Nth latest day)
+    // chart: one bar per session (the latest 7 days of each lot; with several lots, bar N adds up every lot's Nth latest day)
     const daysByLot = new Map<string, number[]>();
     for (const l of lotsInView) {
       daysByLot.set(l.id, [...new Set(cash.filter((c) => c.lotId === l.id).map((c) => c.day))].sort((x, y) => y - x));
@@ -300,7 +290,7 @@ r.get('/stats', requireAdmin, asyncH(async (req, res) => {
       date: new Date(demandStart + i * bucketDays * DAY + off).toISOString().slice(0, 10), cars: 0, motorcycles: 0,
     }));
     for (const x of demand) {
-      // a vehicle counts on the date of the 18-hour day it was logged in (back-dated ones on the day they first entered)
+      // a vehicle counts on the date of the session it was logged in (back-dated ones on the day they first entered)
       const t = ((bucketDays === 1 ? (x.day_start ?? x.entry_at) : x.entry_at) as Date).getTime();
       const i = Math.min(bucketCount - 1, Math.max(0, Math.floor((t - demandStart) / (bucketDays * DAY))));
       if (x.size === 'motorcycle') demandSeries[i].motorcycles += 1; else demandSeries[i].cars += 1;
@@ -317,7 +307,7 @@ r.get('/stats', requireAdmin, asyncH(async (req, res) => {
       series: demandSeries,
     };
     const dayOf = (lot: string) => active.get(lot);
-    // Left today = vehicles of the current 18-hour session (the ones logged in during it) that have left, whenever they left
+    // Left today = vehicles of the current session (the ones logged in during it) that have left, whenever they left
     const checkOutsToday = exited.filter((d) => dayOf(d.lot_id) !== undefined && ((d.day_start ?? d.entry_at) as Date).getTime() === dayOf(d.lot_id)).length;
     const todayEntries = entries.filter((d) => dayOf(d.lot_id) !== undefined && ((d.day_start ?? d.entry_at) as Date).getTime() === dayOf(d.lot_id));
     const current = cash.filter((c) => active.get(c.lotId) !== undefined && c.day === active.get(c.lotId));
@@ -338,12 +328,12 @@ r.get('/stats', requireAdmin, asyncH(async (req, res) => {
       manualEntriesToday: todayEntries.filter((d) => d.plate_source === 'manual').length,
       today: (() => {
         const single = lotsInView.length === 1;
-        const t = single ? active.get(lotsInView[0].id) : undefined; // undefined once the 18 hours are over
-        return { single, start: t ? new Date(t).toISOString() : null, end: t ? new Date(t + 18 * 3600_000).toISOString() : null };
+        const t = single ? active.get(lotsInView[0].id) : undefined;
+        return { single, start: t ? new Date(t).toISOString() : null, end: t ? new Date(t + SESSION_MS).toISOString() : null };
       })(),
       byAttendant,
       revenueToday,
-      revenue7d: series.reduce((s, d) => s + d.revenue, 0), // the last 7 eighteen-hour days
+      revenue7d: series.reduce((s, d) => s + d.revenue, 0), // the last 7 sessions
       series,
       demand: demandOut,
       occupancy: lotDocs.map((l) => ({
@@ -356,7 +346,7 @@ r.get('/stats', requireAdmin, asyncH(async (req, res) => {
 }));
 
 // ---- cash by day ----------------------------------------------------------
-// Cash for each 18-hour day (the day starts when its first vehicle is checked in). `from` / `to` are instants: the start of the
+// Cash for each session (8 PM to 1 PM the next day, listed under the date it started). `from` / `to` are instants: the start of the
 // first and of the last calendar day to look at, as worked out by the device that asks (so every phone and browser uses its own
 // midnight). A day is listed under the date it STARTED, and its cash is the money for the vehicles logged in during it.
 r.get('/cash-days', requireAdmin, asyncH(async (req, res) => {
@@ -410,7 +400,7 @@ r.get('/cash-days', requireAdmin, asyncH(async (req, res) => {
     .sort((a, b) => b.start - a.start || a.lotName.localeCompare(b.lotName))
     .map((d) => ({
       lotId: d.lotId, lotName: d.lotName,
-      start: new Date(d.start).toISOString(), end: new Date(d.start + 18 * 3600_000).toISOString(),
+      start: new Date(d.start).toISOString(), end: new Date(d.start + SESSION_MS).toISOString(),
       cash: d.cash, payments: d.payments, checkIns: d.checkIns, left: d.left, manualEntries: d.manual, backdated: d.backdated,
       byAttendant: [...d.by.values()].sort((a, b) => b.revenue - a.revenue),
     }));
