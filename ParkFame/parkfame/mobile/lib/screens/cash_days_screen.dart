@@ -8,7 +8,7 @@ import '../theme.dart';
 import '../utils.dart';
 import '../widgets.dart';
 
-/// Cash for any past day. A "day" is an 18-hour session that starts with its first check-in, so it is listed under the
+/// Cash for any past day. A "day" is a session from 8 PM to 1 PM the next day, so it is listed under the
 /// date it started. Only admins reach this screen (Account > Cash by day).
 class CashDaysScreen extends StatefulWidget {
   const CashDaysScreen({super.key});
@@ -119,7 +119,7 @@ class _CashDaysScreenState extends State<CashDaysScreen> {
         child: RefreshIndicator(
           onRefresh: _load,
           child: ListView(padding: const EdgeInsets.all(16), children: [
-            PfHeader('Cash by day', subtitle: 'A day is an 18-hour session that starts with its first check-in.'),
+            PfHeader('Cash by day', subtitle: 'A day is a session from 8 PM to 1 PM the next day.'),
             if (several)
               PfCard(
                 margin: const EdgeInsets.only(bottom: 12),
