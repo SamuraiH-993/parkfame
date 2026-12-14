@@ -36,6 +36,21 @@ String sizeLabel(String size) => size == 'motorcycle' ? 'Motorcycle' : 'Car';
 int _ceilDiv(int a, int b) => a <= 0 ? 0 : (a + b - 1) ~/ b;
 
 /// Same rules as the server (backend/src/billing.ts), so the phone can show a price without internet.
+/// The lot's session ("today"): it starts at 8 PM and ends at 1 PM the next day (East Africa time, UTC+3, the same as the
+/// server). Every check-in belongs to the session it was made in, even one made at 1 AM. A check-in between 1 PM and
+/// 8 PM belongs to the session that starts at 8 PM that evening.
+const int sessionStartHour = 20;
+const int sessionEndHour = 13;
+const int sessionUtcOffsetHours = 3;
+
+DateTime sessionDayStart(DateTime t) {
+  final u = t.toUtc().add(const Duration(hours: sessionUtcOffsetHours));
+  final day = u.hour < sessionEndHour ? u.day - 1 : u.day;
+  return DateTime.utc(u.year, u.month, day, sessionStartHour).subtract(const Duration(hours: sessionUtcOffsetHours)).toLocal();
+}
+
+DateTime sessionDayEnd(DateTime start) => start.add(const Duration(hours: 17));
+
 /// A vehicle's day starts the moment it is checked in and lasts 18 hours (no grace period): after 18 hours a new day
 /// starts for that vehicle and is charged again. Day parking = flat 1,000. Monthly cars owe nothing per visit (they are billed per month).
 /// For the first 30 days every day is 18 hours. After 30 days the days become 24 hours.
