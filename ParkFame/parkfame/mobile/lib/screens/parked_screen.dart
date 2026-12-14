@@ -30,7 +30,7 @@ class _ParkedScreenState extends State<ParkedScreen> {
             color: Brand.accent.withValues(alpha: .1),
             borderColor: Brand.accent.withValues(alpha: .35),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('Cash today (18-hour day)', style: TextStyle(color: Brand.muted, fontSize: 13, fontWeight: FontWeight.w600)),
+              const Text('Cash today', style: TextStyle(color: Brand.muted, fontSize: 13, fontWeight: FontWeight.w600)),
               const SizedBox(height: 6),
               FittedBox(
                 fit: BoxFit.scaleDown,
