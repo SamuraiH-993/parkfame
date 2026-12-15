@@ -1,6 +1,6 @@
 import { FormEvent, useState } from 'react';
 import { useAuth } from './auth';
-import { Activity, Lot, Session, api, balanceOf, billedUntil, duration, FIXED_RATES, fmtDateTime, isMain, money, roleLabel, sizeLabel, usePoll, Size } from './lib';
+import { Activity, Lot, Session, api, balanceOf, billedUntil, duration, FIXED_RATES, fmtDateTime, isMain, money, roleLabel, sessionDayLabel, sizeLabel, usePoll, Size } from './lib';
 import { Empty, Err, Field, Icon, Modal, PageHead, Segmented, Stat, Tag, VehicleIcon, VehiclePick } from './ui';
 
 const useLots = () => usePoll(() => api<Lot[]>('/api/lots'), 60_000);
@@ -400,7 +400,7 @@ export function VehiclesPage() {
       api<Session[]>(`/api/sessions?status=parked${extra}`),
     ]);
     const now = Date.now();
-    return [...left, ...parked.filter((s) => balanceOf(s, now) > 0)].sort((a, b) => new Date(a.entryAt).getTime() - new Date(b.entryAt).getTime());
+    return [...left, ...parked.filter((s) => balanceOf(s, now) > 0)].sort((a, b) => new Date(b.entryAt).getTime() - new Date(a.entryAt).getTime()); // newest debts on top
   }, 15_000, [key]);
 
   // how many times each vehicle (plate in a lot) is on the Not paid list
@@ -424,10 +424,14 @@ export function VehiclesPage() {
         <table>
           <thead><tr><th>Vehicle</th><th>Parking lot</th><th>Checked in</th><th>Left</th><th className="num">{status === 'unpaid' ? 'Owing' : 'Fee'}</th><th>Status</th></tr></thead>
           <tbody>
-            {(data ?? []).map((s) => {
+            {(data ?? []).flatMap((s, i, all) => {
               const times = defaults.get(`${s.lotId}|${s.plate}`) ?? 0;
               const owing = balanceOf(s, now);
-              return (
+              const out: JSX.Element[] = [];
+              // Not paid: one block per day (session). Its vehicles come first, then that day's total; the grand total is at the end.
+              const day = s.dayStart ?? s.entryAt;
+              const nextDay = all[i + 1] ? (all[i + 1].dayStart ?? all[i + 1].entryAt) : null;
+              out.push(
                 <tr key={s.id} className="click" onClick={() => setOpen(s.id)}>
                   <td><div className="plate"><span className="vbadge"><VehicleIcon size={s.size} /></span>{s.plate}</div></td>
                   <td>{s.lotName}</td>
@@ -443,9 +447,27 @@ export function VehiclesPage() {
                       {s.backdated ? <Tag tone="warn">Back-dated</Tag> : s.plateSource === 'manual' ? <Tag tone="warn">Manual</Tag> : null}
                     </div>
                   </td>
-                </tr>
+                </tr>,
               );
+              if (status === 'unpaid' && sessionDayLabel(day) !== (nextDay ? sessionDayLabel(nextDay) : null)) {
+                const same = all.filter((x) => sessionDayLabel(x.dayStart ?? x.entryAt) === sessionDayLabel(day));
+                out.push(
+                  <tr key={`day-${s.id}`} className="daytotal">
+                    <td colSpan={4}><b>{sessionDayLabel(day)}</b> <span className="sub">{same.length} vehicle{same.length === 1 ? '' : 's'}, 8 PM to 1 PM</span></td>
+                    <td className="num"><b style={{ color: 'var(--danger)' }}>{money(same.reduce((t, x) => t + balanceOf(x, now), 0))}</b></td>
+                    <td><b>Day total</b></td>
+                  </tr>,
+                );
+              }
+              return out;
             })}
+            {status === 'unpaid' && !!data?.length && (
+              <tr className="grandtotal">
+                <td colSpan={4}><b>Grand total</b> <span className="sub">all days, {data.length} vehicle{data.length === 1 ? '' : 's'}</span></td>
+                <td className="num"><b style={{ color: 'var(--danger)' }}>{money(data.reduce((t, x) => t + balanceOf(x, now), 0))}</b></td>
+                <td />
+              </tr>
+            )}
           </tbody>
         </table>
         {data && !data.length && <Empty text={status === 'unpaid' ? 'Everyone has paid.' : status === 'parked' ? 'No vehicles parked.' : 'Nothing here yet.'} />}
