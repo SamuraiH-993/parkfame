@@ -76,10 +76,11 @@ class SessionTile extends StatelessWidget {
                     s.status == 'exited' && s.exitAt != null ? 'In ${fmtDateTime(s.entryAt)}  -  Out ${fmtDateTime(s.exitAt!)}' : 'In ${fmtDateTime(s.entryAt)}',
                     style: const TextStyle(color: Brand.muted, fontSize: 12),
                   ),
-                  if (s.monthly || s.parkingType == 'day' || s.pending || s.backdated || (showDefaults ? times > 0 : times > 1)) ...[
+                  if (s.monthly || s.parkingType == 'day' || s.pending || s.backdated || s.upfrontDays > 1 || (showDefaults ? times > 0 : times > 1)) ...[
                     const SizedBox(height: 6),
                     Wrap(spacing: 6, runSpacing: 4, children: [
                       if (showDefaults ? times > 0 : times > 1) PfChip('Defaulted $times\u00D7', Brand.danger),
+                      if (s.upfrontDays > 1) PfChip('Paid ${s.upfrontDays} days upfront', Brand.ok),
                       if (s.monthly) const PfChip('Monthly', Brand.ok),
                       if (s.parkingType == 'day') const PfChip('Day parking', Brand.accent),
                       if (s.backdated) const PfChip('Back-dated', Brand.warn),
@@ -289,6 +290,7 @@ class _SessionSheetState extends State<SessionSheet> {
           PfChip(s.status == 'parked' ? 'Parked' : 'Left', Brand.muted),
           if (owing > 0) PfChip('Not paid', Brand.danger),
           if (times > 0) PfChip('Defaulted $times\u00D7', Brand.danger),
+          if (s.upfrontDays > 1) PfChip('Paid ${s.upfrontDays} days upfront', Brand.ok),
           if (s.monthly) const PfChip('Monthly', Brand.ok),
           if (s.parkingType == 'day') const PfChip('Day parking', Brand.accent),
           if (s.backdated) const PfChip('Back-dated', Brand.warn),
@@ -316,6 +318,7 @@ class _SessionSheetState extends State<SessionSheet> {
         const Divider(height: 28),
         _line(s.status == 'parked' ? 'Fee so far' : 'Fee', money(fee)),
         _line('Paid', money(s.paidAmount)),
+        if (s.upfrontDays > 1) _line('Paid upfront', '${money(s.upfrontAmount)} for ${s.upfrontDays} days'),
         _line('Still owing', money(owing), color: owing > 0 ? Brand.danger : Brand.ok),
         if (q?.nextIncreaseAt != null && s.parkingType != 'day') _line('Next day starts', fmtDateTime(q!.nextIncreaseAt!)),
         if (s.status == 'parked' && s.billedUntil != null) _line('Billed until', fmtDateTime(s.billedUntil!)),
