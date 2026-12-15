@@ -25,10 +25,12 @@ const checkInSchema = z.object({
   clientId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(), // makes retries / offline sync safe (no duplicates)
   capturedAt: z.string().datetime().optional(), // when the phone captured it (offline sync)
   paid: z.boolean().default(false), // did the customer pay when checking in?
+  paidAmount: z.number().int().min(0).max(5_000_000).optional(), // cash received at check-in; more than one day = paying days upfront
 });
 
 const MAX_OFFLINE_DAYS = 14;
 const MAX_BACKDATE_DAYS = 400;
+const MAX_UPFRONT_DAYS = 31;
 
 /** Fee for the whole stay up to `endMs` (monthly cars: UGX 2,000 per night). `s` is a `sessions` row. */
 const feeOf = (s: any, endMs: number) =>
@@ -136,17 +138,28 @@ r.post('/check-in', asyncH(async (req, res) => {
   const monthly = await isMonthlyPlate(lotId, plate, nowMs); // a registered monthly payer is tagged automatically
   // Payment is taken at check-in: "paid" means the first block (or first night / flat day fee) was received.
   const firstFee = stayFee(entryAt.getTime(), entryAt.getTime() + 60_000, body.size, lot.rates as RateConfig, body.parkingType, monthly).amount;
-  const paidNow = body.paid ? firstFee : 0;
-  // days billed so far: the first day (a vehicle recorded as already parked earlier owes the days since it entered)
+  // Paying days upfront (e.g. UGX 3,000 for a motorcycle = 3 days): the amount received is recorded in full on this day,
+  // and that many days are billed, so the vehicle owes nothing until they are over. Not for monthly cars, day parking or
+  // back-dated vehicles. Any amount left over after whole days stays as credit toward the next day.
+  let received = body.paid ? firstFee : 0;
+  let upfrontDays = 1;
+  if (body.paid && firstFee > 0 && body.paidAmount != null && !monthly && body.parkingType !== 'day' && !backdated) {
+    if (body.paidAmount < firstFee) throw new HttpError(400, `The amount must be at least one day (UGX ${firstFee.toLocaleString('en-US')})`);
+    upfrontDays = Math.floor(body.paidAmount / firstFee);
+    if (upfrontDays > MAX_UPFRONT_DAYS) throw new HttpError(400, `At most ${MAX_UPFRONT_DAYS} days can be paid upfront`);
+    received = body.paidAmount;
+  }
+  const paidNow = received;
+  // days billed so far: the days paid upfront (a vehicle recorded as already parked earlier owes the days since it entered)
   const billedDays = monthly || body.parkingType === 'day' ? null
-    : (backdated ? Math.max(1, stayFee(entryAt.getTime(), nowMs, body.size, lot.rates as RateConfig, 'standard', false).blocks) : 1);
+    : (backdated ? Math.max(1, stayFee(entryAt.getTime(), nowMs, body.size, lot.rates as RateConfig, 'standard', false).blocks) : upfrontDays);
   const by = { uid: u.uid, name: u.name };
-  const payments = body.paid && firstFee > 0 ? [{ amount: firstFee, at: captured.toISOString(), by }] : [];
+  const payments = received > 0 ? [{ amount: received, at: captured.toISOString(), by, ...(upfrontDays > 1 ? { upfrontDays } : {}) }] : [];
   // the 18-hour day this vehicle belongs to (starts a new day when the previous one has ended)
   const dayStart = await resolveDayStart(lotId, entryAt.getTime());
 
   const sizeLabel = lot.rates?.sizes?.[body.size]?.label ?? body.size;
-  const message = `${u.name} checked in ${plate} (${sizeLabel})${body.parkingType === 'day' ? ' [DAY PARKING]' : ''}${monthly ? ' [MONTHLY]' : ''}${body.paid ? ` [PAID UGX ${firstFee.toLocaleString('en-US')}]` : ' [NOT PAID]'}${manual ? ' [MANUAL ENTRY - scan not used]' : ''}${backdated ? ` [BACK-DATED: parked since ${entryAt.toISOString()}]` : ''}${syncedLate ? ` [RECORDED OFFLINE at ${captured.toISOString()}, synced later]` : ''}`;
+  const message = `${u.name} checked in ${plate} (${sizeLabel})${body.parkingType === 'day' ? ' [DAY PARKING]' : ''}${monthly ? ' [MONTHLY]' : ''}${body.paid ? ` [PAID UGX ${received.toLocaleString('en-US')}${upfrontDays > 1 ? ` UPFRONT: ${upfrontDays} DAYS` : ''}]` : ' [NOT PAID]'}${manual ? ' [MANUAL ENTRY - scan not used]' : ''}${backdated ? ` [BACK-DATED: parked since ${entryAt.toISOString()}]` : ''}${syncedLate ? ` [RECORDED OFFLINE at ${captured.toISOString()}, synced later]` : ''}`;
 
   try {
     // everything below is saved together or not at all
@@ -164,11 +177,11 @@ r.post('/check-in', asyncH(async (req, res) => {
         type: 'CHECK_IN', message, flagged: manual || backdated, sessionId: id, plate,
         userId: u.uid, userName: u.name, lotId, lotName: lot.name, at: captured,
       }, c);
-      if (body.paid && firstFee > 0) {
+      if (received > 0) {
         await c.query(
           `insert into payments (id, session_id, plate, lot_id, lot_name, amount, kind, at, entry_at, day_start, by_user)
            values ($1,$2,$3,$4,$5,$6,'check-in',$7,$8,$9,$10::jsonb)`,
-          [randomUUID(), id, plate, lotId, lot.name, firstFee, captured, entryAt, dayStart, json(by)],
+          [randomUUID(), id, plate, lotId, lot.name, received, captured, entryAt, dayStart, json(by)],
         );
       }
     });
