@@ -101,10 +101,24 @@ class AppState extends ChangeNotifier {
     var out = s;
     for (final o in pending) {
       if (o.type == 'pay' && o.data['sessionId'] == s.id) {
-        out = out.withPayment(Payment(o.data['amount'] as num, DateTime.parse(o.data['at'] as String).toLocal()));
+        final amount = o.data['amount'] as num;
+        out = out.withPayment(Payment(amount, DateTime.parse(o.data['at'] as String).toLocal(), dayStart: _paymentDay(s, amount)));
       }
     }
     return out;
+  }
+
+  /// The session a payment that is still waiting to be sent counts in (the server decides the same way): the vehicle's own
+  /// session while it is running, otherwise the session that is "today" (the previous one while any of its paid vehicles is
+  /// still parked, else the running one).
+  DateTime _paymentDay(ParkSession s, num amount) {
+    final base = s.dayStart ?? s.entryAt;
+    final running = sessionDayStart(DateTime.now());
+    if (!base.isBefore(running)) return base;
+    final prev = sessionDayStart(running.subtract(const Duration(hours: 12)));
+    if (base.isAtSameMomentAs(prev) && s.status == 'parked' && balanceOf(s) - amount <= 0) return prev;
+    final holds = _serverParked.any((x) => x.id != s.id && (x.dayStart ?? x.entryAt).isAtSameMomentAs(prev) && balanceOf(x) <= 0);
+    return holds ? prev : running;
   }
 
   /// What the vehicle costs: the final fee once it left, the live fee while it is still parked.
@@ -231,16 +245,31 @@ class AppState extends ChangeNotifier {
     return holds ? prev : running;
   }
 
-  /// The day's total: only cash actually RECEIVED, for the vehicles logged in during the current session.
-  /// A vehicle that has not paid is on the Not Paid list; once it is paid its money counts in the day it was logged in.
+  /// The day's total: only cash actually RECEIVED in the current session. Money for vehicles logged in during it counts
+  /// here, and so does a debt paid today (a vehicle from an earlier session that pays what it owed): it counts in the
+  /// session it was received in, not in the session the debt came from.
   num get collectedToday {
     final day = currentDayStart;
     final seen = <String>{};
     num sum = 0;
     for (final s in [...parked, ...history, ..._serverUnpaid.map(_overlay)]) {
-      if (!seen.add(s.id) || !(s.dayStart ?? s.entryAt).isAtSameMomentAs(day)) continue;
-      sum += s.paidAmount;
+      if (!seen.add(s.id)) continue;
+      sum += _cashIn(s, day);
     }
+    return sum;
+  }
+
+  /// Money received for this vehicle that counts in session [day]: payments made during the vehicle's own session, and
+  /// debts it paid later, which count in the session they were received in.
+  num _cashIn(ParkSession s, DateTime day) {
+    final base = s.dayStart ?? s.entryAt;
+    num listed = 0, sum = 0;
+    for (final p in s.payments) {
+      listed += p.amount;
+      if ((p.dayStart ?? base).isAtSameMomentAs(day)) sum += p.amount;
+    }
+    final unlisted = s.paidAmount - listed; // older records without a payment list belong to the vehicle's own session
+    if (unlisted > 0 && base.isAtSameMomentAs(day)) sum += unlisted;
     return sum;
   }
 
