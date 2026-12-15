@@ -19,6 +19,7 @@ bool isToday(DateTime d) {
 }
 
 String money(num v) => 'UGX ${NumberFormat('#,##0').format(v)}';
+String fmtSessionDay(DateTime d) => DateFormat('EEE, d MMM').format(d);
 String fmtDateTime(DateTime d) => DateFormat('d MMM, HH:mm').format(d);
 String fmtTime(DateTime d) => DateFormat('HH:mm').format(d);
 
