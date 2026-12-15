@@ -22,7 +22,7 @@ export interface Lot { id: string; name: string; address: string; capacity: numb
 export interface Session {
   id: string; lotId: string; lotName: string; plate: string; size: Size; status: 'parked' | 'exited';
   ownerName?: string | null; ownerPhone?: string | null; hasPhoto: boolean;
-  entryAt: string; exitAt?: string | null; amount?: number | null; minutes?: number | null; blocks?: number | null;
+  entryAt: string; dayStart?: string | null; exitAt?: string | null; amount?: number | null; minutes?: number | null; blocks?: number | null;
   paymentMethod?: string | null; backdated?: boolean; monthly?: boolean; paidAmount?: number; unpaid?: boolean; parkingType?: ParkingType; billedDays?: number | null; plateSource?: 'scan' | 'manual'; detectedPlate?: string | null; rates: Rates; checkedInBy?: { name: string }; checkedOutBy?: { name: string } | null;
 }
 export interface Activity { id: string; type: 'CHECK_IN' | 'CHECK_OUT' | 'PAYMENT' | 'LOGIN' | 'ADMIN'; message: string; plate?: string; userName: string; lotId?: string; lotName?: string; flagged?: boolean; at: string }
@@ -33,6 +33,9 @@ export const sizeLabel = (size?: string | null) => (size === 'motorcycle' ? 'Mot
 export const money = (n?: number | null) => `UGX ${Math.round(n ?? 0).toLocaleString('en-US')}`;
 export const fmtDateTime = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '-';
+/** The day (8 PM to 1 PM session) a record belongs to, as a label like "Sun, 13 Dec" in East Africa time. */
+export const sessionDayLabel = (iso?: string | null) =>
+  iso ? new Date(iso).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Africa/Kampala' }) : '-';
 export function duration(mins: number) {
   const d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60), m = mins % 60;
   return [d ? `${d}d` : '', h ? `${h}h` : '', `${m}m`].filter(Boolean).join(' ');
