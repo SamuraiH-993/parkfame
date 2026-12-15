@@ -5,7 +5,7 @@ import { isUniqueViolation, json, pool, row, rows, tx, update } from '../db';
 import { applyFixedRates, billedUntilMs, FIXED_RATES, sessionFee, stayFee } from '../billing';
 import { RateConfig, VEHICLE_SIZES, PARKING_TYPES, AppUser, ParkingType, VehicleSize } from '../types';
 import { cached, clearCache } from '../lib/cache';
-import { resolveDayStart } from '../lib/days';
+import { paymentDayStart, resolveDayStart } from '../lib/days';
 import { addActivity, asyncH, HttpError, isMonthlyPlate, logAdmin, normalizePlate, serialize, sessionDto } from '../lib/util';
 import { canAccessLot, lotScope, requireAdmin, requireSuperAdmin } from '../middleware';
 
@@ -65,8 +65,9 @@ r.get('/', asyncH(async (req, res) => {
 
     if (status === 'exited' && !search) {
       // only the latest days; older vehicles are found with the search
-      where.push(`status = 'exited'`);
-      add('exit_at >= ?', new Date(Date.now() - LEFT_DAYS * 86400_000));
+      // ...plus older vehicles that paid a debt in these days (their money counts in today's cash)
+      p.push(new Date(Date.now() - LEFT_DAYS * 86400_000));
+      where.push(`status = 'exited' and (exit_at >= $${p.length} or id in (select session_id from payments where at >= $${p.length}))`);
     } else {
       if (status === 'parked' || status === 'exited') add('status = ?', status);
       // every vehicle that has left with money still owing (this is what the Not Paid screen needs)
@@ -400,14 +401,16 @@ r.post('/:id/pay', asyncH(async (req, res) => {
     if (received <= 0) throw new HttpError(400, 'Enter an amount greater than zero');
     const remaining = owed - received;
     const by = { uid: u.uid, name: u.name };
-    const entry = { amount: received, at: at.toISOString(), by };
+    // cash received after the vehicle's session is over (a debt being paid) counts in the session that is "today" now
+    const payDay = await paymentDayStart(s.lot_id, s.id, ((s.day_start ?? s.entry_at) as Date).getTime(), atMs, s.status === 'parked' && remaining <= 0, c);
+    const entry = { amount: received, at: at.toISOString(), by, dayStart: payDay.toISOString() };
     await update('sessions', 'id', s.id, {
       paid_amount: paid + received, payments: json([...(s.payments ?? []), entry]), unpaid: remaining > 0,
     }, c);
     await c.query(
       `insert into payments (id, session_id, plate, lot_id, lot_name, amount, kind, at, entry_at, day_start, by_user)
        values ($1,$2,$3,$4,$5,$6,'later',$7,$8,$9,$10::jsonb)`,
-      [payId, s.id, s.plate, s.lot_id, s.lot_name, received, at, s.entry_at, s.day_start ?? s.entry_at, json(by)],
+      [payId, s.id, s.plate, s.lot_id, s.lot_name, received, at, s.entry_at, payDay, json(by)],
     );
     await addActivity({
       type: 'PAYMENT',
