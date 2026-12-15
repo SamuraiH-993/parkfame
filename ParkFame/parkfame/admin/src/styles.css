@@ -180,3 +180,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 10px 0; }
 }
 .mobilebar { display: none; align-items: center; justify-content: space-between; margin-bottom: 18px; }
 .mobilebar .brand { display: flex; align-items: center; gap: 10px; }
+
+/* Not paid: day totals and the grand total */
+tr.daytotal td { background: rgba(255, 255, 255, .03); border-top: 1px solid var(--line, rgba(255, 255, 255, .08)); }
+tr.grandtotal td { background: rgba(255, 255, 255, .06); border-top: 2px solid var(--line, rgba(255, 255, 255, .12)); font-size: 15px; }
