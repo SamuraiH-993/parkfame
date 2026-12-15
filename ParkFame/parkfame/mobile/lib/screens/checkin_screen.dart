@@ -24,6 +24,8 @@ class _CheckInScreenState extends State<CheckInScreen> {
   final _plateFocus = FocusNode();
   final _owner = TextEditingController();
   final _phone = TextEditingController();
+  final _amount = TextEditingController(); // cash received now; empty = one day. More than one day's fee = days paid upfront
+  static const int _maxUpfrontDays = 31;
 
   /// From this many scans on (the first scan and one rescan) the plate is entered manually.
   static const int _maxScans = 2;
@@ -46,6 +48,7 @@ class _CheckInScreenState extends State<CheckInScreen> {
     _plateFocus.dispose();
     _owner.dispose();
     _phone.dispose();
+    _amount.dispose();
     super.dispose();
   }
 
@@ -174,6 +177,7 @@ class _CheckInScreenState extends State<CheckInScreen> {
       _plate.clear();
       _owner.clear();
       _phone.clear();
+      _amount.clear();
       _size = null;
       _dayParking = false;
       _paid = true;
@@ -197,6 +201,21 @@ class _CheckInScreenState extends State<CheckInScreen> {
       setState(() => _err = _manual ? 'Type the number plate.' : 'The plate has not been read yet. Scan it again.');
       return;
     }
+    // paying days upfront (only for an ordinary day, not for monthly cars, day parking or a back-dated entry)
+    num? received;
+    final fee = st.lot == null ? 0 : st.firstFee(_size!, _dayParking ? 'day' : 'standard', plate);
+    if (_paid && !_dayParking && _backdate == null && !st.isMonthlyPlate(plate) && _amount.text.trim().isNotEmpty) {
+      final typed = int.tryParse(_amount.text.replaceAll(RegExp(r'[^0-9]'), ''));
+      if (typed == null || typed < fee) {
+        setState(() => _err = 'The amount must be at least one day: ${money(fee)}.');
+        return;
+      }
+      if (fee > 0 && typed ~/ fee > _maxUpfrontDays) {
+        setState(() => _err = 'At most $_maxUpfrontDays days can be paid upfront.');
+        return;
+      }
+      received = typed;
+    }
     final scanned = !_manual && _detected != null && plate == _detected;
     setState(() {
       _busy = true;
@@ -214,6 +233,7 @@ class _CheckInScreenState extends State<CheckInScreen> {
         entryAt: _backdate,
         parkingType: _dayParking ? 'day' : 'standard',
         paid: _paid,
+        paidAmount: received,
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(sent ? '$plate checked in' : '$plate saved on this phone and will be sent when there is a signal')));
@@ -248,6 +268,58 @@ class _CheckInScreenState extends State<CheckInScreen> {
         ),
       ),
     );
+  }
+
+  static String _daysWords(int d) => d == 1 ? 'Today' : d == 2 ? 'Today and tomorrow' : d == 3 ? 'Today, tomorrow and the day after' : '$d days';
+
+  /// "Paying upfront": type the amount received (or tap 1, 2 or 3 days) and see how many days it covers.
+  List<Widget> _upfrontBlock(num fee) {
+    final typed = int.tryParse(_amount.text.replaceAll(RegExp(r'[^0-9]'), ''));
+    final received = (typed ?? fee).toInt();
+    final days = received ~/ fee;
+    final extra = received - days * fee;
+    final tooLow = _amount.text.trim().isNotEmpty && received < fee;
+    final tooMany = days > _maxUpfrontDays;
+    final extraNote = extra > 0 ? ' ${money(extra)} extra stays as credit toward the next day.' : '';
+    return [
+      const SizedBox(height: 4),
+      TextField(
+        controller: _amount,
+        enabled: !_busy,
+        keyboardType: TextInputType.number,
+        onChanged: (_) => setState(() => _err = null),
+        decoration: InputDecoration(
+          hintText: 'Amount received (blank = ${money(fee)}, 1 day)',
+          prefixIcon: const Icon(Icons.payments_outlined),
+        ),
+      ),
+      const SizedBox(height: 8),
+      Wrap(spacing: 8, runSpacing: 4, children: [
+        for (final n in const [1, 2, 3])
+          ChoiceChip(
+            label: Text('$n day${n == 1 ? '' : 's'}'),
+            selected: _amount.text.trim().isNotEmpty && typed == fee * n,
+            onSelected: _busy ? null : (_) => setState(() {
+                  _amount.text = '${(fee * n).toInt()}';
+                  _err = null;
+                }),
+          ),
+      ]),
+      const SizedBox(height: 8),
+      if (tooLow || tooMany)
+        Text(tooLow ? 'At least one day: ${money(fee)}.' : 'At most $_maxUpfrontDays days can be paid upfront.', style: const TextStyle(color: Brand.danger, fontSize: 12, fontWeight: FontWeight.w700))
+      else ...[
+        Text(
+          days == 1 ? 'Paying 1 day (${_daysWords(1)}).' : 'Paying $days days upfront: ${_daysWords(days)}.',
+          style: const TextStyle(color: Brand.accent, fontWeight: FontWeight.w800),
+        ),
+        Text(
+          "Covers until ${fmtDateTime(DateTime.now().add(Duration(hours: 18 * days)))}. The ${money(received)} counts in today's cash.$extraNote",
+          style: const TextStyle(color: Brand.muted, fontSize: 12),
+        ),
+      ],
+      const SizedBox(height: 10),
+    ];
   }
 
   @override
@@ -369,6 +441,7 @@ class _CheckInScreenState extends State<CheckInScreen> {
                     title: Text('Customer paid ${money(fee)} now', style: const TextStyle(fontWeight: FontWeight.w700)),
                     subtitle: Text(_dayParking ? 'Day parking: flat fee.' : 'Counting starts now. 1 day = 18 hours. Switch off if they have not paid yet.', style: const TextStyle(fontSize: 12)),
                   ),
+                  if (_paid && !_dayParking && _backdate == null && fee > 0) ..._upfrontBlock(fee),
                   const Divider(height: 1),
                   ],
                   SwitchListTile(
