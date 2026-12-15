@@ -39,7 +39,9 @@ Future<void> confirmBillAgain(BuildContext context, ParkSession s) async {
 class SessionTile extends StatelessWidget {
   final ParkSession s;
   final bool showDefaults;
-  const SessionTile({super.key, required this.s, this.showDefaults = false});
+  /// Show the "Bill another day" switch on the card itself (the Not paid screen) once the billed day has ended.
+  final bool showBillAgain;
+  const SessionTile({super.key, required this.s, this.showDefaults = false, this.showBillAgain = false});
 
   @override
   Widget build(BuildContext context) {
@@ -58,7 +60,8 @@ class SessionTile extends StatelessWidget {
           child: Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(borderRadius: BorderRadius.circular(18), border: Border.all(color: Brand.line)),
-            child: Row(children: [
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+             Row(children: [
               PfVehicleBadge(s.size),
               const SizedBox(width: 12),
               Expanded(
@@ -105,6 +108,26 @@ class SessionTile extends StatelessWidget {
                   ),
                 ]),
               ),
+             ]),
+             if (showBillAgain && s.canBillAgain) ...[
+               const SizedBox(height: 10),
+               Container(
+                 padding: const EdgeInsets.only(top: 6),
+                 decoration: const BoxDecoration(border: Border(top: BorderSide(color: Brand.line))),
+                 child: Row(children: [
+                   Expanded(
+                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                       const Text('Bill another day', style: TextStyle(fontWeight: FontWeight.w700)),
+                       Text('Billed day ended ${fmtDateTime(s.billedUntil!)}', style: const TextStyle(color: Brand.muted, fontSize: 12)),
+                     ]),
+                   ),
+                   const SizedBox(width: 12),
+                   Switch(value: false, onChanged: (v) {
+                     if (v) confirmBillAgain(context, s);
+                   }),
+                 ]),
+               ),
+             ],
             ]),
           ),
         ),
