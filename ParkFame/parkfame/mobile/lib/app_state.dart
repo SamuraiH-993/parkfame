@@ -291,6 +291,11 @@ class AppState extends ChangeNotifier {
 
   ParkSession _localSession(PendingOp o, DateTime day) {
     final d = o.data;
+    // days paid upfront (the server works it out the same way: whole days in the amount received)
+    final standard = !isMonthlyPlate(o.plate) && (d['parkingType'] ?? 'standard') == 'standard' && d['entryAt'] == null;
+    final dayFee = firstFee(d['size'] as String, (d['parkingType'] ?? 'standard') as String, o.plate);
+    final whole = (d['paid'] == true && standard && dayFee > 0) ? ((d['paidAmount'] ?? 0) as num) ~/ dayFee : 1;
+    final upfront = whole < 1 ? 1 : whole;
     return ParkSession(
       id: o.sessionId,
       lotId: d['lotId'] as String,
@@ -307,10 +312,10 @@ class AppState extends ChangeNotifier {
       monthly: isMonthlyPlate(o.plate),
       paidAmount: (d['paidAmount'] ?? 0) as num,
       payments: (d['paid'] == true)
-          ? [Payment((d['paidAmount'] ?? 0) as num, DateTime.parse(d['capturedAt'] as String).toLocal())]
+          ? [Payment((d['paidAmount'] ?? 0) as num, DateTime.parse(d['capturedAt'] as String).toLocal(), upfrontDays: upfront > 1 ? upfront : null)]
           : <Payment>[],
       dayStart: day,
-      billedDays: (isMonthlyPlate(o.plate) || (d['parkingType'] ?? 'standard') == 'day') ? null : 1,
+      billedDays: (isMonthlyPlate(o.plate) || (d['parkingType'] ?? 'standard') == 'day') ? null : upfront,
     );
   }
 
@@ -490,6 +495,8 @@ class AppState extends ChangeNotifier {
         detectedPlate: d['detectedPlate'] as String?,
         entryAt: d['entryAt'] == null ? null : DateTime.parse(d['entryAt'] as String),
         parkingType: (d['parkingType'] ?? 'standard') as String,
+        paid: d['paid'] == true,
+        paidAmount: d['paid'] == true ? d['paidAmount'] as num? : null,
         clientId: op.id,
         capturedAt: DateTime.parse(d['capturedAt'] as String),
       );
@@ -553,6 +560,7 @@ class AppState extends ChangeNotifier {
     DateTime? entryAt,
     String parkingType = 'standard',
     required bool paid, // did the customer pay when checking in?
+    num? paidAmount, // cash received now; more than one day's fee = paying days upfront (null = one day)
   }) async {
     final op = PendingOp(newClientId(), 'checkin', {
       'plate': plate,
@@ -565,7 +573,7 @@ class AppState extends ChangeNotifier {
       'entryAt': isAdmin ? entryAt?.toUtc().toIso8601String() : null, // only admin accounts can back-date
       'parkingType': parkingType,
       'paid': paid,
-      'paidAmount': paid ? firstFee(size, parkingType, plate) : 0,
+      'paidAmount': paid ? (paidAmount ?? firstFee(size, parkingType, plate)) : 0,
       'capturedAt': DateTime.now().toUtc().toIso8601String(),
     });
     await LocalStore.writeBytes(_photoName(op), photo);
