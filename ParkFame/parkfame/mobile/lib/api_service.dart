@@ -121,7 +121,7 @@ class ApiService {
     }
   }
 
-  /// Cash per 18-hour day between two dates (start of the first and of the last calendar day, in this phone's time).
+  /// Cash per session (8 PM to 1 PM) between two dates (start of the first and of the last calendar day, in this phone's time).
   Future<Map<String, dynamic>> cashDays(DateTime from, DateTime to, {String? lotId}) async {
     final q = 'from=${Uri.encodeQueryComponent(from.toUtc().toIso8601String())}&to=${Uri.encodeQueryComponent(to.toUtc().toIso8601String())}${lotId != null ? '&lotId=${Uri.encodeQueryComponent(lotId)}' : ''}';
     return Map<String, dynamic>.from(await _req('GET', '/api/cash-days?$q', retries: 2) as Map);
@@ -176,6 +176,7 @@ class ApiService {
     DateTime? entryAt,
     String parkingType = 'standard',
     bool paid = false, // did the customer pay when checking in?
+    num? paidAmount, // cash received at check-in; more than one day's fee = days paid upfront
     String? clientId,
     DateTime? capturedAt,
   }) async {
@@ -191,6 +192,7 @@ class ApiService {
       if (entryAt != null) 'entryAt': entryAt.toUtc().toIso8601String(),
       'parkingType': parkingType,
       'paid': paid,
+      if (paid && paidAmount != null) 'paidAmount': paidAmount.round(),
       if (clientId != null) 'clientId': clientId,
       if (capturedAt != null) 'capturedAt': capturedAt.toUtc().toIso8601String(),
     });
