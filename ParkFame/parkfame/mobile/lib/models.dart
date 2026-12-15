@@ -57,7 +57,9 @@ class Payment {
   final DateTime at;
   /// The session this money counts in (the session it was received in). Older records have none: the vehicle's own session.
   final DateTime? dayStart;
-  const Payment(this.amount, this.at, {this.dayStart});
+  /// More than 1 when the vehicle paid several days upfront at check-in (e.g. UGX 3,000 for a motorcycle = 3 days).
+  final int? upfrontDays;
+  const Payment(this.amount, this.at, {this.dayStart, this.upfrontDays});
 }
 
 class Quote {
@@ -148,7 +150,8 @@ class ParkSession {
       for (final p in rawPays) {
         if (p is Map && p['at'] != null) {
           pays.add(Payment((p['amount'] ?? 0) as num, DateTime.parse(p['at'] as String).toLocal(),
-              dayStart: p['dayStart'] == null ? null : DateTime.parse(p['dayStart'] as String).toLocal()));
+              dayStart: p['dayStart'] == null ? null : DateTime.parse(p['dayStart'] as String).toLocal(),
+              upfrontDays: (p['upfrontDays'] as num?)?.toInt()));
         }
       }
     }
@@ -214,6 +217,11 @@ class ParkSession {
       (billedDays == null || monthly || parkingType == 'day') ? null : entryAt.add(Duration(minutes: billedDays! * 18 * 60));
 
   /// True when the billed day has ended and staff may bill the next day (nothing is billed automatically).
+  /// How many days were paid upfront at check-in (0 = none; the first day alone is not counted as "upfront").
+  int get upfrontDays => payments.fold<int>(0, (m, p) => (p.upfrontDays ?? 0) > m ? p.upfrontDays! : m);
+  /// The money received upfront at check-in (the payment that carries the days), 0 if none.
+  num get upfrontAmount => payments.where((p) => (p.upfrontDays ?? 0) > 1).fold<num>(0, (t, p) => t + p.amount);
+
   bool get canBillAgain => status == 'parked' && !pending && billedUntil != null && !DateTime.now().isBefore(billedUntil!);
 
   /// The same record with one more payment added (used for payments still waiting to be sent).
