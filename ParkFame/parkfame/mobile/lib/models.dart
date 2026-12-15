@@ -55,7 +55,9 @@ class Lot {
 class Payment {
   final num amount;
   final DateTime at;
-  const Payment(this.amount, this.at);
+  /// The session this money counts in (the session it was received in). Older records have none: the vehicle's own session.
+  final DateTime? dayStart;
+  const Payment(this.amount, this.at, {this.dayStart});
 }
 
 class Quote {
@@ -144,7 +146,10 @@ class ParkSession {
     final rawPays = j['payments'];
     if (rawPays is List) {
       for (final p in rawPays) {
-        if (p is Map && p['at'] != null) pays.add(Payment((p['amount'] ?? 0) as num, DateTime.parse(p['at'] as String).toLocal()));
+        if (p is Map && p['at'] != null) {
+          pays.add(Payment((p['amount'] ?? 0) as num, DateTime.parse(p['at'] as String).toLocal(),
+              dayStart: p['dayStart'] == null ? null : DateTime.parse(p['dayStart'] as String).toLocal()));
+        }
       }
     }
     final by = j['checkedInBy'];
