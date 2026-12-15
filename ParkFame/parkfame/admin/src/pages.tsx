@@ -1,6 +1,6 @@
 import { FormEvent, useState } from 'react';
 import { useAuth } from './auth';
-import { Activity, Lot, Session, api, balanceOf, billedUntil, duration, FIXED_RATES, fmtDateTime, isMain, money, roleLabel, sessionDayLabel, sizeLabel, usePoll, Size } from './lib';
+import { Activity, Lot, Session, api, balanceOf, billedUntil, duration, FIXED_RATES, fmtDateTime, isMain, money, roleLabel, sessionDayLabel, sizeLabel, upfrontAmount, upfrontDays, usePoll, Size } from './lib';
 import { Empty, Err, Field, Icon, Modal, PageHead, Segmented, Stat, Tag, VehicleIcon, VehiclePick } from './ui';
 
 const useLots = () => usePoll(() => api<Lot[]>('/api/lots'), 60_000);
@@ -280,6 +280,7 @@ function VehicleModal({ id, onClose, onChanged }: { id: string; onClose: () => v
             <div className="line"><span>Checked in</span><b>{fmtDateTime(s.entryAt)}</b></div>
             {s.exitAt && <div className="line"><span>Left</span><b>{fmtDateTime(s.exitAt)}</b></div>}
             {q && s.status === 'parked' && <div className="line"><span>Parked for</span><b>{duration(q.minutes)}</b></div>}
+            {upfrontDays(s) > 1 && <div className="line"><span>Paid upfront</span><b>{money(upfrontAmount(s))} for {upfrontDays(s)} days</b></div>}
             {s.status === 'parked' && billedUntil(s) !== null && <div className="line"><span>Billed until</span><b>{fmtDateTime(new Date(billedUntil(s)!).toISOString())}</b></div>}
             {s.ownerName ? <div className="line"><span>Owner</span><b>{s.ownerName}</b></div> : null}
             {s.ownerPhone ? <div className="line"><span>Phone</span><b>{s.ownerPhone}</b></div> : null}
@@ -442,6 +443,7 @@ export function VehiclesPage() {
                     <div className="tags">
                       {s.unpaid || (s.status === 'parked' && owing > 0) ? <Tag tone="danger">Not paid</Tag> : <Tag>{s.status === 'parked' ? 'Parked' : 'Left'}</Tag>}
                       {status === 'unpaid' && times > 0 && <Tag tone="danger">Defaulted {times}×</Tag>}
+                      {upfrontDays(s) > 1 && <Tag tone="ok">Paid {upfrontDays(s)} days upfront</Tag>}
                       {s.monthly && <Tag tone="ok">Monthly</Tag>}
                       {s.parkingType === 'day' && <Tag tone="accent">Day</Tag>}
                       {s.backdated ? <Tag tone="warn">Back-dated</Tag> : s.plateSource === 'manual' ? <Tag tone="warn">Manual</Tag> : null}
